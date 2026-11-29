@@ -1224,6 +1224,12 @@ function PaymentSummary({ pagos }: { pagos: Array<{ estado: string; monto: numbe
   );
 }
 
+const CLIENTE_EDITABLE_FIELDS = [
+  "nombre", "tipo_documento", "documento", "telefono", "whatsapp", "correo",
+  "direccion", "ciudad", "pais", "licencia", "licencia_vencimiento",
+  "contacto_emergencia_nombre", "contacto_emergencia_telefono", "observaciones",
+] as const;
+
 function ClienteForm({
   initial,
   onCancel,
@@ -1238,8 +1244,9 @@ function ClienteForm({
   const defaults = useMemo(() => {
     const base: Record<string, unknown> = { tipo_documento: "cedula" };
     if (initial) {
-      for (const [k, v] of Object.entries(initial)) {
-        if (v !== undefined && v !== null) base[k] = v;
+      for (const field of CLIENTE_EDITABLE_FIELDS) {
+        const value = initial[field];
+        if (value !== undefined && value !== null) base[field] = value;
       }
     }
     return base;
@@ -1255,8 +1262,10 @@ function ClienteForm({
       }
     }
     const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v)) {
-      out[k] = val === "" || val === undefined ? null : val;
+    for (const field of CLIENTE_EDITABLE_FIELDS) {
+      if (!(field in v)) continue;
+      const value = v[field];
+      out[field] = value === "" || value === undefined ? null : value;
     }
     onSubmit(out);
   }
