@@ -492,6 +492,12 @@ function VehicleForm({
       }
     }
 
+    out.codigo = String(out.codigo).trim();
+    if (!out.codigo) {
+      toast.error("Ingresá un código interno para el vehículo.");
+      return;
+    }
+
     onSubmit(out);
   }
 
@@ -576,6 +582,11 @@ function VehicleForm({
                 }}
                 className="h-9 border-[#E5E7EB]/70 dark:border-[#1F2937]/70 rounded-lg text-xs"
               />
+            )}
+            {f.name === "codigo" && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Debe ser único, incluso si el vehículo anterior fue eliminado de la flota.
+              </p>
             )}
           </div>
         ))}
@@ -679,15 +690,26 @@ function Page() {
 
   const upsertM = useMutation({
     mutationFn: async (values: Record<string, unknown>) => {
+      const codigo = String(values.codigo).trim();
+      const { data: existing, error: lookupError } = await supabase
+        .from("vehiculos")
+        .select("id")
+        .eq("codigo", codigo)
+        .limit(1);
+      if (lookupError) throw lookupError;
+      if (existing?.some((v) => v.id !== editing?.id)) {
+        throw new Error(`El código interno ${codigo} ya está asignado a otro vehículo. Ingresá uno diferente.`);
+      }
+
       if (editing && editing.id) {
         const { error } = await supabase
           .from("vehiculos")
           .update(values as never)
           .eq("id", editing.id);
-        if (error) throw error as Error;
+        if (error) throw error;
       } else {
         const { error } = await supabase.from("vehiculos").insert(values as never);
-        if (error) throw error as Error;
+        if (error) throw error;
       }
     },
     onSuccess: () => {
@@ -695,7 +717,17 @@ function Page() {
       setEditing(undefined);
       queryClient.invalidateQueries({ queryKey: ["vehiculos-fleet"] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error & { code?: string; details?: string }) => {
+      if (e.code === "23505") {
+        const field = e.message.includes("vehiculos_codigo_key") ? "código interno"
+          : e.message.includes("vehiculos_placa_key") ? "placa"
+          : e.message.includes("vehiculos_vin_key") ? "VIN / chasis"
+          : "dato único";
+        toast.error(`Ese ${field} ya pertenece a otro vehículo. Revisá el valor e intentá de nuevo.`);
+        return;
+      }
+      toast.error(e.message);
+    },
   });
 
   const deleteM = useMutation({
