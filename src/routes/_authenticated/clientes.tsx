@@ -1337,6 +1337,9 @@ function ClienteForm({
           <Textarea value={(form.watch("observaciones") as string) ?? ""} onChange={(e) => form.setValue("observaciones", e.target.value, { shouldDirty: true })} rows={3} placeholder="Notas adicionales sobre el cliente..." className="border-border/70 rounded-lg text-xs" />
         </div>
       </div>
+      {typeof initial?.id === "string" && (
+        <CedulaFotos clienteId={initial.id} />
+      )}
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>Cancelar</Button>
         <Button type="submit" disabled={submitting}>
