@@ -15,12 +15,15 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { desglosarHorarioRenta, hoyEnManagua, mostrarHorarioRenta, sumarDiasFecha } from "@/lib/horario-renta";
 
 type RentaEvent = {
   id: string;
   folio: string;
   fecha_inicio: string;
   fecha_devolucion: string;
+  horario_confirmado: boolean;
+  dias: number;
   estado: string;
   total: number | null;
   moneda: string | null;
@@ -59,15 +62,19 @@ function endOfMonth(d: Date) {
   return new Date(d.getFullYear(), d.getMonth() + 1, 0);
 }
 
+function claveDia(d: Date) {
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
+}
+
 function Page() {
-  const [cursor, setCursor] = useState(() => startOfMonth(new Date()));
-  const [selectedDay, setSelectedDay] = useState(() => new Date().toISOString().slice(0, 10));
+  const [cursor, setCursor] = useState(() => startOfMonth(new Date(`${hoyEnManagua()}T12:00:00`)));
+  const [selectedDay, setSelectedDay] = useState(hoyEnManagua);
   const [selectedVehicle, setSelectedVehicle] = useState("");
   const [selectedStatuses, setSelectedStatuses] = useState<Set<string>>(new Set());
 
   const monthStart = startOfMonth(cursor);
   const monthEnd = endOfMonth(cursor);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = hoyEnManagua();
 
   const vehiclesQ = useQuery({
     queryKey: ["vehiculos-lista"],
@@ -86,18 +93,18 @@ function Page() {
     cursor.toISOString(),
     selectedVehicle || "_all",
     ...(selectedStatuses.size > 0 ? [...selectedStatuses].sort() : ["_all"]),
-  ].join("|");
+  ];
 
   const q = useQuery({
-    queryKey: [filterKey],
+    queryKey: filterKey,
     queryFn: async () => {
       let query = supabase
         .from("rentas")
         .select(
-          "id, folio, fecha_inicio, fecha_devolucion, estado, total, moneda, vehiculo_id, clientes(nombre), vehiculos(codigo, placa, marca, modelo)",
+          "id, folio, fecha_inicio, fecha_devolucion, horario_confirmado, dias, estado, total, moneda, vehiculo_id, clientes(nombre), vehiculos(codigo, placa, marca, modelo)",
         )
         .is("deleted_at", null)
-        .gte("fecha_inicio", new Date(monthStart.getTime() - 31 * 86400000).toISOString())
+        .gte("fecha_devolucion", new Date(monthStart.getTime() - 31 * 86400000).toISOString())
         .lte("fecha_inicio", new Date(monthEnd.getTime() + 31 * 86400000).toISOString())
         .order("fecha_inicio");
 
@@ -127,18 +134,17 @@ function Page() {
 
   const eventsByDay = useMemo(() => {
     const m: Record<string, RentaEvent[]> = {};
+    const primerDia = claveDia(grid[0]);
+    const ultimoDia = claveDia(grid[grid.length - 1]);
     for (const e of q.data ?? []) {
-      const start = new Date(e.fecha_inicio);
-      const end = new Date(e.fecha_devolucion);
-      const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-      while (cur <= end) {
-        const key = cur.toISOString().slice(0, 10);
-        (m[key] ??= []).push(e);
-        cur.setDate(cur.getDate() + 1);
+      const inicio = desglosarHorarioRenta(e.fecha_inicio, e.horario_confirmado).fecha;
+      const devolucion = desglosarHorarioRenta(e.fecha_devolucion, e.horario_confirmado).fecha;
+      for (let dia = inicio < primerDia ? primerDia : inicio; dia <= ultimoDia && dia <= devolucion; dia = sumarDiasFecha(dia, 1)) {
+        (m[dia] ??= []).push(e);
       }
     }
     return m;
-  }, [q.data]);
+  }, [q.data, grid]);
 
   const selectedEvents = useMemo(() => eventsByDay[selectedDay] ?? [], [eventsByDay, selectedDay]);
 
@@ -147,8 +153,8 @@ function Page() {
   const monthEvents = useMemo(() => {
     const all = q.data ?? [];
     const inMonth = all.filter((e) => {
-      const s = new Date(e.fecha_inicio);
-      return s >= monthStart && s <= monthEnd;
+      const { fecha } = desglosarHorarioRenta(e.fecha_inicio, e.horario_confirmado);
+      return fecha >= claveDia(monthStart) && fecha <= claveDia(monthEnd);
     });
     const activas = inMonth.filter((e) => e.estado === "activa");
     let ingresoUSD = 0;
@@ -297,7 +303,7 @@ function Page() {
         </div>
         <div className="grid grid-cols-7">
           {grid.map((day) => {
-            const key = day.toISOString().slice(0, 10);
+            const key = claveDia(day);
             const inMonth = day.getMonth() === cursor.getMonth();
             const evs = eventsByDay[key] ?? [];
             const heatClass = getHeatClass(evs.length);
@@ -363,20 +369,6 @@ function Page() {
         <CardContent className="space-y-2">
           {selectedEvents.length > 0 ? (
             selectedEvents.map((e) => {
-              const start = new Date(e.fecha_inicio);
-              const end = new Date(e.fecha_devolucion);
-              const diffDays = Math.max(
-                1,
-                Math.ceil((end.getTime() - start.getTime()) / 86400000) + 1,
-              );
-
-              const days: string[] = [];
-              const cur = new Date(start);
-              while (cur <= end) {
-                days.push(cur.toLocaleDateString("es-NI", { day: "numeric", month: "short" }));
-                cur.setDate(cur.getDate() + 1);
-              }
-
               return (
                 <div key={e.id} className="rounded-lg border p-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -411,26 +403,14 @@ function Page() {
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="font-medium text-muted-foreground">Inicia</span>
-                    {days.map((d, i) => (
-                      <span
-                        key={i}
-                        className={cn(
-                          "rounded px-1.5 py-0.5 tabular-nums",
-                          i === 0 &&
-                            "bg-blue-100/60 font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-                          i === days.length - 1 &&
-                            i !== 0 &&
-                            "bg-amber-100/60 font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-                          i > 0 && i < days.length - 1 && "text-muted-foreground",
-                        )}
-                      >
-                        {d}
-                      </span>
-                    ))}
-                    <span className="font-medium text-muted-foreground">Finaliza</span>
+                    <span className="rounded bg-blue-100/60 px-1.5 py-0.5 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                      Entrega {mostrarHorarioRenta(e.fecha_inicio, e.horario_confirmado)}
+                    </span>
+                    <span className="rounded bg-amber-100/60 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                      Devolución {mostrarHorarioRenta(e.fecha_devolucion, e.horario_confirmado)}
+                    </span>
                     <span className="ml-1 text-muted-foreground">
-                      ({diffDays} {diffDays === 1 ? "día" : "días"})
+                      ({e.dias} {e.dias === 1 ? "día" : "días"})
                     </span>
                   </div>
                 </div>

@@ -1,3 +1,5 @@
+import { desglosarCobros } from "@/lib/contabilidad-rentas";
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -111,9 +113,10 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { formatDate, formatCurrency } from "@/lib/format";
+import { formatDate, formatCurrency, convertCurrency } from "@/lib/format";
+import { mostrarHorarioRenta, desglosarHorarioRenta, hoyEnManagua, vencimientoRenta } from "@/lib/horario-renta";
 import { ESTADO_FINANCIERO_COLORS, ESTADO_FINANCIERO_LABELS } from "@/lib/constants";
-import { CedulaFotos } from "@/components/clientes/CedulaFotos";
+import { CedulaFotos, CedulaFotosPendientes, limpiarFotosCedula, subirFotosCedula } from "@/components/clientes/CedulaFotos";
 
 type Cliente = {
   id: string;
@@ -140,6 +143,7 @@ type Cliente = {
 type CustomerStats = {
   total_rentals: number;
   total_revenue: number;
+  rental_days: number;
   active_rental: boolean;
   last_rental: string | null;
   pending_payment: boolean;
@@ -186,7 +190,8 @@ function formatLastRental(date: string | null): string {
   if (!date) return "Nunca";
   const diff = Date.now() - new Date(date).getTime();
   if (diff < 0) return `Próxima: ${formatDate(date)}`;
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const fecha = desglosarHorarioRenta(date, true).fecha;
+  const days = Math.round((Date.parse(hoyEnManagua()) - Date.parse(fecha)) / 86400000);
   if (days === 0) return "Hoy";
   if (days === 1) return "Ayer";
   if (days < 7) return `Hace ${days} días`;
@@ -336,29 +341,36 @@ function useCustomersData() {
       const ids = listQ.data!.rows.map((c) => c.id);
       const { data: rentas, error } = await supabase
         .from("rentas")
-        .select("id, cliente_id, total, estado, fecha_inicio")
+        .select("id, cliente_id, total, deposito, moneda, dias, estado, fecha_inicio, horario_confirmado")
         .in("cliente_id", ids)
         .is("deleted_at", null)
         .order("fecha_inicio", { ascending: false });
       if (error) throw error;
       const rentaIds = (rentas ?? []).map((r) => r.id);
       const payments = rentaIds.length
-        ? await supabase.from("pagos").select("renta_id").in("renta_id", rentaIds).eq("estado", "pendiente").is("deleted_at", null)
+        ? await supabase.from("pagos").select("id, renta_id, monto, moneda, fecha, estado, deleted_at").in("renta_id", rentaIds).is("deleted_at", null)
         : { data: [], error: null };
       if (payments.error) throw payments.error;
       const pendingByRental = new Map<string, number>();
-      for (const payment of payments.data ?? []) if (payment.renta_id) pendingByRental.set(payment.renta_id, (pendingByRental.get(payment.renta_id) ?? 0) + 1);
+      for (const payment of payments.data ?? []) if (payment.renta_id && payment.estado === "pendiente") pendingByRental.set(payment.renta_id, (pendingByRental.get(payment.renta_id) ?? 0) + 1);
 
+      const config = await supabase.from("configuracion_empresa").select("tipo_cambio").limit(1).maybeSingle();
+      if (config.error) throw config.error;
+      const tasa = Number(config.data?.tipo_cambio ?? 36.6243);
+      const cobros = desglosarCobros((payments.data ?? []).filter((p) => p.renta_id).map((p) => ({ ...p, renta_id: p.renta_id! })), rentas ?? [], tasa);
       const byCustomer = new Map<string, CustomerStats>();
       for (const renta of rentas ?? []) {
         const current = byCustomer.get(renta.cliente_id) ?? {
-          total_rentals: 0, total_revenue: 0, active_rental: false, last_rental: null,
+          total_rentals: 0, total_revenue: 0, rental_days: 0, active_rental: false, last_rental: null,
           pending_payment: false, risk_score: "low" as const, is_vip: false, is_returning: false,
         };
         current.total_rentals++;
-        current.total_revenue += Number(renta.total) || 0;
+        current.total_revenue += cobros.filter((p) => p.renta_id === renta.id)
+          .reduce((total, p) => total + convertCurrency(p.ingreso, p.moneda, "NIO", tasa), 0);
+        if (renta.estado !== "cancelada" && renta.estado !== "cotizacion") current.rental_days += Number(renta.dias);
         current.active_rental ||= renta.estado === "activa";
-        if (!current.last_rental || renta.fecha_inicio > current.last_rental) current.last_rental = renta.fecha_inicio;
+        const inicio = new Date(vencimientoRenta(renta.fecha_inicio, renta.horario_confirmado)).toISOString();
+        if (!current.last_rental || inicio > current.last_rental) current.last_rental = inicio;
         current.pending_payment ||= (pendingByRental.get(renta.id) ?? 0) > 0;
         byCustomer.set(renta.cliente_id, current);
       }
@@ -375,7 +387,7 @@ function useCustomersData() {
   const enrichedRows = useMemo(() => (listQ.data?.rows ?? []).map((cliente): EnrichedCliente => ({
     ...cliente,
     ...(statsQ.data?.get(cliente.id) ?? {
-      total_rentals: 0, total_revenue: 0, active_rental: false, last_rental: null,
+      total_rentals: 0, total_revenue: 0, rental_days: 0, active_rental: false, last_rental: null,
       pending_payment: false, risk_score: "low", is_vip: false, is_returning: false,
     }),
   })), [listQ.data, statsQ.data]);
@@ -831,10 +843,11 @@ function CustomerProfileDrawer({
       const pagos = await supabase
         .from("pagos")
         .select("*, renta_id")
-        .in("renta_id", (rentas.data ?? []).map((r) => r.id).length > 0 ? (rentas.data ?? []).map((r) => r.id) : ["__none__"])
+        .in("renta_id", (rentas.data ?? []).map((r) => r.id).length > 0 ? (rentas.data ?? []).map((r) => r.id) : ["00000000-0000-0000-0000-000000000000"])
         .is("deleted_at", null)
         .order("created_at", { ascending: false });
 
+      if (pagos.error) throw pagos.error;
       const rentaIds = (rentas.data ?? []).map((r) => r.id);
       const contratos = rentaIds.length > 0
         ? await supabase
@@ -849,6 +862,7 @@ function CustomerProfileDrawer({
         .from("notas_debito")
         .select("*")
         .eq("cliente_id", customer.id)
+        .is("deleted_at", null)
         .order("created_at", { ascending: false });
 
       return {
@@ -881,9 +895,9 @@ function CustomerProfileDrawer({
 
   const quickStats = [
     { label: "Rentas", value: stats?.total_rentals ?? 0, icon: Car, color: BLUE },
-    { label: "Ingresos", value: stats?.total_revenue ?? 0, icon: DollarSign, color: GOLD, format: "currency" as const },
+    { label: "Ingresos (C$)", value: stats?.total_revenue ?? 0, icon: DollarSign, color: GOLD, format: "currency" as const },
     { label: "Cliente desde", value: customer.created_at, icon: Calendar, color: AMBER, format: "date" as const },
-    { label: "Días rentado", value: stats?.total_rentals ? Math.min(stats.total_rentals * 3, 365) : 0, icon: ScrollText, color: GREEN },
+    { label: "Días rentado", value: stats?.rental_days ?? 0, icon: ScrollText, color: GREEN },
   ];
 
   const tabItems = [
@@ -1059,7 +1073,7 @@ function CustomerProfileDrawer({
                         </div>
                         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                           {renta.vehiculos && <span className="font-medium">{renta.vehiculos.codigo} — {renta.vehiculos.placa}</span>}
-                          <span className="ml-auto">{formatDate(renta.fecha_inicio)} → {formatDate(renta.fecha_devolucion)}</span>
+                          <span className="ml-auto">{mostrarHorarioRenta(renta.fecha_inicio, renta.horario_confirmado)} → {mostrarHorarioRenta(renta.fecha_devolucion, renta.horario_confirmado)}</span>
                           <span>{renta.dias} días</span>
                         </div>
                       </div>
@@ -1068,7 +1082,8 @@ function CustomerProfileDrawer({
                 )}
               </TabsContent>
 
-              <TabsContent value="contratos" className="mt-4">
+              <TabsContent value="contratos" className="mt-4 space-y-4">
+                <CedulaFotos clienteId={customer.id} />
                 {profileQuery.isLoading ? (
                   <div className="space-y-2">
                     {Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-20 rounded-xl" />)}
@@ -1081,7 +1096,7 @@ function CustomerProfileDrawer({
                       <div key={nd.id} className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-semibold text-foreground">Nota de Débito — #{nd.numero}</span>
-                          <span className="text-xs font-mono font-bold text-gold">${Number(nd.total || 0).toFixed(2)}</span>
+                          <span className="text-xs font-mono font-bold text-gold">{formatCurrency(Number(nd.total || 0), nd.moneda as "NIO" | "USD")}</span>
                         </div>
                         <div className="flex items-center justify-between mt-1.5 text-[11px] text-muted-foreground">
                           <span>Fecha: {formatDate(nd.fecha || nd.created_at)}</span>
@@ -1172,14 +1187,12 @@ function CustomerProfileDrawer({
 }
 
 function PaymentSummary({ pagos }: { pagos: Array<{ estado: string; monto: number; moneda: string; fecha: string; id: string }> }) {
-  const totalPagado = pagos
-    .filter((p) => p.estado === "pagado")
-    .reduce((a, p) => a + Number(p.monto ?? 0), 0);
-  const totalPendiente = pagos
-    .filter((p) => p.estado !== "pagado")
-    .reduce((a, p) => a + Number(p.monto ?? 0), 0);
-
-  const displayMoneda = (pagos.find((p) => p.moneda)?.moneda ?? "NIO") as "NIO" | "USD";
+  const monedas = [...new Set(pagos.map((p) => p.moneda))] as ("NIO" | "USD")[];
+  const resumen = monedas.map((moneda) => ({
+    moneda,
+    pagado: pagos.filter((p) => p.moneda === moneda && p.estado === "pagado").reduce((sum, p) => sum + Number(p.monto), 0),
+    pendiente: pagos.filter((p) => p.moneda === moneda && p.estado === "pendiente").reduce((sum, p) => sum + Number(p.monto), 0),
+  }));
 
   if (pagos.length === 0) {
     return <EmptyState icon={CreditCard} title="Sin pagos" description="Este cliente aún no tiene pagos registrados." />;
@@ -1187,20 +1200,20 @@ function PaymentSummary({ pagos }: { pagos: Array<{ estado: string; monto: numbe
 
   return (
     <div className="space-y-3">
-      {(totalPagado > 0 || totalPendiente > 0) && (
-        <div className="grid grid-cols-2 gap-2">
+      {resumen.map(({ moneda, pagado, pendiente }) => (
+        <div key={moneda} className="grid grid-cols-2 gap-2">
           <div className="rounded-lg border bg-card p-3">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Total pagado</p>
-            <p className="text-sm font-semibold text-emerald-600">{formatCurrency(totalPagado, displayMoneda)}</p>
+            <p className="text-sm font-semibold text-emerald-600">{formatCurrency(pagado, moneda)}</p>
           </div>
           <div className="rounded-lg border bg-card p-3">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Pendiente</p>
-            <p className={`text-sm font-semibold ${totalPendiente > 0 ? "text-rose-600" : "text-emerald-600"}`}>
-              {totalPendiente > 0 ? formatCurrency(totalPendiente, displayMoneda) : "Cancelado"}
+            <p className={`text-sm font-semibold ${pendiente > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+              {pendiente > 0 ? formatCurrency(pendiente, moneda) : "Cancelado"}
             </p>
           </div>
         </div>
-      )}
+      ))}
       <div className="space-y-2">
         {pagos.map((pago) => (
           <div key={pago.id} className="flex items-center justify-between rounded-xl border border-border/60 p-3.5">
@@ -1238,7 +1251,7 @@ function ClienteForm({
 }: {
   initial: Record<string, unknown> | null;
   onCancel: () => void;
-  onSubmit: (v: Record<string, unknown>) => void;
+  onSubmit: (v: Record<string, unknown>, fotos: File[]) => void;
   submitting: boolean;
 }) {
   const defaults = useMemo(() => {
@@ -1253,6 +1266,7 @@ function ClienteForm({
   }, [initial]);
 
   const form = useForm<FieldValues>({ defaultValues: defaults });
+  const [fotosPendientes, setFotosPendientes] = useState<File[]>([]);
 
   function submit(v: FieldValues) {
     for (const f of ["nombre", "documento"]) {
@@ -1267,7 +1281,7 @@ function ClienteForm({
       const value = v[field];
       out[field] = value === "" || value === undefined ? null : value;
     }
-    onSubmit(out);
+    onSubmit(out, fotosPendientes);
   }
 
   return (
@@ -1292,6 +1306,14 @@ function ClienteForm({
           <Label className="mb-1.5 block text-xs font-medium text-foreground">Documento <span className="text-destructive">*</span></Label>
           <Input value={(form.watch("documento") as string) ?? ""} onChange={(e) => form.setValue("documento", e.target.value, { shouldDirty: true })} placeholder="Número de documento" className="h-9 border-border/70 rounded-lg text-xs" />
         </div>
+        {initial?.id ? (
+          <div className="md:col-span-2">
+            <CedulaFotos clienteId={String(initial.id)} disabled={submitting} />
+            <p className="mt-1.5 text-xs text-muted-foreground">Las fotos se guardan al subirlas o eliminarlas.</p>
+          </div>
+        ) : (
+          <CedulaFotosPendientes files={fotosPendientes} onChange={setFotosPendientes} disabled={submitting} />
+        )}
         <div>
           <Label className="mb-1.5 block text-xs font-medium text-foreground">Teléfono</Label>
           <Input value={(form.watch("telefono") as string) ?? ""} onChange={(e) => form.setValue("telefono", e.target.value, { shouldDirty: true })} placeholder="+505 0000 0000" className="h-9 border-border/70 rounded-lg text-xs" />
@@ -1337,9 +1359,6 @@ function ClienteForm({
           <Textarea value={(form.watch("observaciones") as string) ?? ""} onChange={(e) => form.setValue("observaciones", e.target.value, { shouldDirty: true })} rows={3} placeholder="Notas adicionales sobre el cliente..." className="border-border/70 rounded-lg text-xs" />
         </div>
       </div>
-      {typeof initial?.id === "string" && (
-        <CedulaFotos clienteId={initial.id} />
-      )}
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>Cancelar</Button>
         <Button type="submit" disabled={submitting}>
@@ -1365,13 +1384,22 @@ function CustomersPage() {
   const { listQ, statsQ, enrichedRows, search, setSearch, page, setPage, filters, setFilters, pageSize } = useCustomersData();
 
   const createMutation = useMutation({
-    mutationFn: async (data: Record<string, unknown>) => {
-      const { error } = await supabase.from("clientes").insert(data as never);
-      if (error) throw error;
+    mutationFn: async ({ data, fotos }: { data: Record<string, unknown>; fotos: File[] }) => {
+      const id = crypto.randomUUID();
+      const nuevasFotos = await subirFotosCedula(id, fotos);
+      const { error } = await supabase.from("clientes").insert({
+        ...data,
+        id,
+        ...(nuevasFotos.length ? { cedula_fotos: nuevasFotos } : {}),
+      } as never);
+      if (error) {
+        await limpiarFotosCedula(nuevasFotos);
+        throw error;
+      }
     },
     onSuccess: () => {
       toast.success("Cliente creado exitosamente");
-      queryClient.invalidateQueries({ queryKey: ["customers"] });
+      void invalidarModulos(queryClient);
       setDialogOpen(false);
     },
     onError: (err: Error) => toast.error(err.message || "Error al crear el cliente"),
@@ -1384,8 +1412,7 @@ function CustomersPage() {
     },
     onSuccess: () => {
       toast.success("Cliente actualizado exitosamente");
-      queryClient.invalidateQueries({ queryKey: ["customers"] });
-      queryClient.invalidateQueries({ queryKey: ["customer-profile"] });
+      void invalidarModulos(queryClient);
       setEditingInDrawer(false);
       setEditingCustomer(null);
     },
@@ -1399,7 +1426,7 @@ function CustomersPage() {
     },
     onSuccess: () => {
       toast.success("Cliente eliminado");
-      queryClient.invalidateQueries({ queryKey: ["customers"] });
+      void invalidarModulos(queryClient);
       setDeletingCustomer(null);
       if (selectedCustomer && deletingCustomer?.id === selectedCustomer.id) {
         setDrawerOpen(false);
@@ -1549,7 +1576,7 @@ function CustomersPage() {
             <DialogTitle className="text-lg font-semibold text-foreground">Agregar Cliente</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">Registra un nuevo cliente en el sistema.</DialogDescription>
           </DialogHeader>
-          <ClienteForm initial={null} onCancel={() => setDialogOpen(false)} onSubmit={(v) => createMutation.mutate(v)} submitting={createMutation.isPending} />
+          <ClienteForm initial={null} onCancel={() => setDialogOpen(false)} onSubmit={(v, fotos) => createMutation.mutate({ data: v, fotos })} submitting={createMutation.isPending} />
         </DialogContent>
       </Dialog>
 
@@ -1591,7 +1618,7 @@ function CustomersPage() {
       </AlertDialog>
 
       <CustomerProfileDrawer
-        customer={selectedCustomer}
+        customer={enrichedRows.find((c) => c.id === selectedCustomer?.id) ?? selectedCustomer}
         open={drawerOpen}
         onClose={handleDrawerClose}
         onEdit={handleEdit}
