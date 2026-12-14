@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { getInspectionVehicleType } from "@/lib/vehicle-types";
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { DocumentTabs } from "./DocumentTabs";
@@ -14,12 +16,14 @@ import { toast } from "sonner";
 import { FileSignature, Printer, Loader2 } from "lucide-react";
 import { accesoriosFromArray } from "@/constants/accesorios";
 import { COMPANY } from "@/utils/pdfGenerator";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, type Moneda } from "@/lib/format";
+import { TASA_PREDETERMINADA_DOCUMENTO } from "@/lib/montos-documento";
 import { differenceInCalendarDays, addDays } from "date-fns";
 import { supabase as sbAuth } from "@/integrations/supabase/client";
 import { esFacturaPorConceptos, facturaConceptosSchema } from "@/lib/factura-conceptos";
 import { numerosParaDocumento } from "@/lib/document-numbering";
 import { verificarNumerosDisponibles } from "@/lib/document-numbering-query";
+import { desglosarHorarioRenta, diasFacturablesRenta, horaRentaISO } from "@/lib/horario-renta";
 
 type AvailableVehicle = {
   id: string;
@@ -32,6 +36,7 @@ type AvailableVehicle = {
   tipo_vehiculo: string | null;
   transmision: string | null;
   tarifa_diaria: number;
+  moneda: Moneda;
   accesorios: string[] | null;
 };
 
@@ -63,6 +68,7 @@ const parseLocalDate = (dateStr: string): Date => {
 };
 
 const initialFormData: FormData = {
+  moneda: "USD",
   facturaModo: "renta",
   monedaConceptos: "USD",
   conceptosFactura: [],
@@ -106,7 +112,7 @@ const initialFormData: FormData = {
   viajeDestino: "",
   viajeHoraInicio: "",
   viajeHoraFin: "",
-  tasa: 36.6243,
+  tasa: TASA_PREDETERMINADA_DOCUMENTO,
   nota: "El pago total deberá ser cancelado al finalizar el contrato.",
   obs: "",
   nivelCombustible: "",
@@ -134,6 +140,7 @@ const initialFormData: FormData = {
 };
 
 const emptyFormData: FormData = {
+  moneda: "USD",
   facturaModo: "renta",
   monedaConceptos: "USD",
   conceptosFactura: [],
@@ -177,7 +184,7 @@ const emptyFormData: FormData = {
   viajeDestino: "",
   viajeHoraInicio: "",
   viajeHoraFin: "",
-  tasa: 36.6243,
+  tasa: TASA_PREDETERMINADA_DOCUMENTO,
   nota: "El pago total deberá ser cancelado al finalizar el contrato.",
   obs: "",
   nivelCombustible: "",
@@ -222,10 +229,20 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
   const [preprintedMode, setPreprintedMode] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
   const [shouldGenerate, setShouldGenerate] = useState(false);
+  const [rentaVinculadaId, setRentaVinculadaId] = useState<string | null>(rentaId ?? null);
   const [isSaving, setIsSaving] = useState(false);
   const queryClient = useQueryClient();
 
   const [formData, setFormData] = useState<FormData>(initialFormData);
+  const generacionActual = useRef<AbortController | null>(null);
+
+  const invalidarVistaPrevia = useCallback(() => {
+    generacionActual.current?.abort();
+    setBlobUrl(null);
+    setIsGenerating(false);
+  }, []);
+
+  useEffect(() => () => generacionActual.current?.abort(), []);
 
   useEffect(() => () => {
     if (blobUrl) URL.revokeObjectURL(blobUrl);
@@ -237,7 +254,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
       const { data } = await supabase
         .from("vehiculos")
         .select(
-          "id, codigo, placa, marca, modelo, anio, color, tipo_vehiculo, transmision, tarifa_diaria, accesorios",
+          "id, codigo, placa, marca, modelo, anio, color, tipo_vehiculo, transmision, tarifa_diaria, moneda, accesorios",
         )
         .is("deleted_at", null)
         .order("marca");
@@ -261,14 +278,12 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
     if (formData.frec && formData.fdev) {
       const hrec = formData.hrec || "08:00";
       const hdev = formData.hdev || "08:00";
-      const start = new Date(`${formData.frec}T${hrec}`);
-      const end = new Date(`${formData.fdev}T${hdev}`);
+      const start = horaRentaISO(formData.frec, hrec);
+      const end = horaRentaISO(formData.fdev, hdev);
 
       let diffDays = 1;
-      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end >= start) {
-        const diffHours = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-        // Lógica de 24 horas: 24 horas exactas = 1 día. Si excede 24h, cuenta el siguiente día
-        diffDays = Math.max(1, Math.ceil(diffHours / 24));
+      if (start && end && end >= start) {
+        diffDays = Math.max(1, diasFacturablesRenta(start, end));
       } else {
         const d1 = parseLocalDate(formData.frec);
         const d2 = parseLocalDate(formData.fdev);
@@ -291,7 +306,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
     if (!editId) return;
 
     setEditLoading(true);
-    setBlobUrl(null);
+    invalidarVistaPrevia();
     setShouldGenerate(false);
 
     const controller = new AbortController();
@@ -309,7 +324,8 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
           return;
         }
 
-        const contract = data as { tipo: string; form_data: Record<string, unknown>; fecha: string };
+        const contract = data as { tipo: string; form_data: Record<string, unknown>; fecha: string; renta_id: string | null };
+        setRentaVinculadaId(contract.renta_id);
         const savedData = contract.form_data || {};
 
         const rawFecha = (savedData.fechaDoc as string) || contract.fecha || initialFormData.fechaDoc;
@@ -332,10 +348,12 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
       });
 
     return () => controller.abort();
-  }, [editId]);
+  }, [editId, invalidarVistaPrevia]);
 
   useEffect(() => {
-    if (!rentaId || editId) return;
+    if (editId) return;
+    setRentaVinculadaId(rentaId ?? null);
+    if (!rentaId) return;
 
     (async () => {
       const { data: renta, error } = await supabase
@@ -346,6 +364,8 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
 
       if (error || !renta) return;
 
+      invalidarVistaPrevia();
+
       const c = renta.clientes as Record<string, unknown> | null;
       const v = renta.vehiculos as Record<string, unknown> | null;
 
@@ -353,13 +373,16 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
       const transRaw = ((v?.transmision as string) ?? "").toLowerCase();
 
       const expNum = (renta.numero_oficial as string) ?? "";
-      const rentaFecha = (renta.fecha_inicio as string)?.slice(0, 10) || (renta.created_at as string)?.slice(0, 10);
+      const entrega = desglosarHorarioRenta(renta.fecha_inicio, renta.horario_confirmado);
+      const devolucion = desglosarHorarioRenta(renta.fecha_devolucion, renta.horario_confirmado);
       setDocType("contrato");
       setFormData((prev) => ({
         ...prev,
-        fechaDoc: prev.fechaDoc || rentaFecha || getTodayStr(),
+        fechaDoc: prev.fechaDoc || entrega.fecha,
         docNum: expNum,
         facturaNum: expNum || prev.facturaNum,
+        clienteId: renta.cliente_id,
+        vehiculoId: renta.vehiculo_id,
         cliente: (c?.nombre as string) ?? "",
         ruc: (c?.documento as string) ?? "",
         correo: (c?.correo as string) ?? "",
@@ -370,17 +393,26 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
         modelo: v ? `${v.modelo as string} ${String(v.anio ?? "")}` : "",
         transmision:
           transRaw === "manual" ? "Manual" : transRaw === "automatica" ? "Automática" : "",
+        tipoVehiculo: getInspectionVehicleType(v?.tipo_vehiculo as string),
         placa: (v?.placa as string) ?? "",
         color: (v?.color as string) ?? "",
-        frec: (renta.fecha_inicio as string)?.slice(0, 10) ?? "",
-        fdev: (renta.fecha_devolucion as string)?.slice(0, 10) ?? "",
+        frec: entrega.fecha,
+        hrec: entrega.hora,
+        fdev: devolucion.fecha,
+        hdev: devolucion.hora,
         dias: (renta.dias as number) ?? 1,
+        moneda: renta.moneda,
         precio: (renta.tarifa as number) ?? 0,
         deposito: (renta.deposito as number) ?? 0,
+        descuento: renta.descuento,
+        impuesto: renta.impuesto,
+        extrasAdicionales: Object.keys(renta.servicios_documento ?? {}).length ? 0 : renta.extras,
+        ...(renta.servicios_documento as Partial<FormData> ?? {}),
+        horarioConfirmado: renta.horario_confirmado,
         accesorios: accesoriosFromArray(vehicleAcc),
       }));
     })();
-  }, [rentaId, editId]);
+  }, [rentaId, editId, invalidarVistaPrevia]);
 
   useEffect(() => {
     if (shouldGenerate) {
@@ -390,18 +422,25 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
   }, [shouldGenerate]);
 
   const handleFormChange = (name: string, value: unknown) => {
-    setBlobUrl(null);
+    invalidarVistaPrevia();
     setSavedDocTypes((prev) => {
       const next = new Set(prev);
       next.delete(docType);
       return next;
     });
+    if (["frec", "fdev", "hrec", "hdev"].includes(name)) {
+      setFormData((prev) => ({ ...prev, [name]: value, horarioConfirmado: true }));
+      return;
+    }
     if (name === "dias") {
       const n = Math.max(0, Math.floor(Number(value) || 0));
       const inicio = formData.frec ? parseLocalDate(formData.frec) : null;
       setFormData((prev) => ({
         ...prev,
         dias: n,
+        horarioConfirmado: true,
+        hrec: prev.hrec || "08:00",
+        hdev: prev.hrec || "08:00",
         // 1 día desde el 12/07 -> 13/07 | 15 días desde el 25/06 -> 10/07
         fdev: inicio && n > 0 ? dateInputFromDate(addDays(inicio, n)) : prev.fdev,
       }));
@@ -411,7 +450,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
   };
 
   const handleVehiculosChange = (vehiculos: FormData["vehiculos"]) => {
-    setBlobUrl(null);
+    invalidarVistaPrevia();
     setSavedDocTypes((prev) => {
       const next = new Set(prev);
       next.delete(docType);
@@ -422,9 +461,19 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
 
   const handleGenerate = async () => {
     if (!validarConceptos()) return;
+    if (!esFacturaPorConceptos(formData) && formData.frec && formData.fdev && formData.horarioConfirmado !== false) {
+      if (diasFacturablesRenta(horaRentaISO(formData.frec, formData.hrec), horaRentaISO(formData.fdev, formData.hdev)) <= 0) {
+        toast.error("La devolución debe ser posterior a la entrega; revisá las fechas y horas");
+        return;
+      }
+    }
+    generacionActual.current?.abort();
+    const generacion = new AbortController();
+    generacionActual.current = generacion;
     setIsGenerating(true);
 
     setTimeout(async () => {
+      if (generacion.signal.aborted) return;
       try {
         const calibrationOffsets =
           docType === "factura" && hasActiveCalibration() ? getCalibrationOffsets() : undefined;
@@ -452,9 +501,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
           doc = await generatePDF(dataForPdf, calibrationOffsets);
         }
 
-        if (blobUrl) {
-          URL.revokeObjectURL(blobUrl);
-        }
+        if (generacion.signal.aborted) return;
 
         const blob = doc.output("blob");
         const url = URL.createObjectURL(blob);
@@ -464,10 +511,12 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
           window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
         }
       } catch (error) {
-        console.error("Error generating PDF:", error);
-        toast.error("Ocurrió un error al generar el PDF");
+        if (!generacion.signal.aborted) {
+          console.error("Error generating PDF:", error);
+          toast.error("Ocurrió un error al generar el PDF");
+        }
       } finally {
-        setIsGenerating(false);
+        if (!generacion.signal.aborted) setIsGenerating(false);
       }
     }, 100);
   };
@@ -494,6 +543,12 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
 
   const persistDocument = async () => {
     if (!validarConceptos()) return;
+    if (!esFacturaPorConceptos(formData) && formData.frec && formData.fdev && formData.horarioConfirmado !== false) {
+      if (diasFacturablesRenta(horaRentaISO(formData.frec, formData.hrec), horaRentaISO(formData.fdev, formData.hdev)) <= 0) {
+        toast.error("La devolución debe ser posterior a la entrega; revisá las fechas y horas");
+        return;
+      }
+    }
     if (!esFacturaPorConceptos(formData) && formData.hasOtrosServicios && (Number(formData.viajeDias) > 0 || Number(formData.viajePrecio) > 0)) {
       if (!Number.isInteger(Number(formData.viajeDias)) || Number(formData.viajeDias) <= 0 || Number(formData.viajePrecio) <= 0 || !formData.viajeOrigen?.trim() || !formData.viajeDestino?.trim() || !formData.viajeHoraInicio || !formData.viajeHoraFin) {
         toast.error("Completá días, precio por día, lugares y horas del viaje antes de guardar");
@@ -505,8 +560,8 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
       return;
     }
     const conceptOnly = docType === "factura" && esFacturaPorConceptos(formData);
-    const effectiveRentaId = conceptOnly ? null : rentaId ?? null;
-    const documentId = savedDocIds[docType];
+    const effectiveRentaId = conceptOnly ? null : rentaVinculadaId;
+    let documentId = savedDocIds[docType];
     const numbers = numerosParaDocumento(docType, formData);
     let occupiedNumber: string | null;
     try {
@@ -602,6 +657,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
       if (effectiveRentaId && inserted) {
         logRentaEvent(effectiveRentaId, "contrato_generado", `Contrato tipo ${docType} creado`);
       }
+      documentId = inserted.id;
       setSavedDocIds((prev) => ({ ...prev, [docType]: inserted.id }));
       setFormData((prev) => ({
         ...prev,
@@ -619,13 +675,15 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
         setTimeout(() => navigate({ to: "/rentas", search: { clienteId: undefined, pagarRentaId: rentaId } }), 1200);
       }
     }
-    queryClient.invalidateQueries({ queryKey: ["contratos"] });
-    queryClient.invalidateQueries({ queryKey: ["historial"] });
-    queryClient.invalidateQueries({ queryKey: ["historial-contratos"] });
-    if (rentaId) {
-      queryClient.invalidateQueries({ queryKey: ["documentos-renta", rentaId] });
+    const guardadoId = documentId ?? savedDocIds[docType];
+    if (guardadoId) {
+      const { data: actualizado } = await supabase.from("contratos").select("form_data").eq("id", guardadoId).single();
+      if (actualizado?.form_data) {
+        invalidarVistaPrevia();
+        setFormData((prev) => ({ ...prev, ...(actualizado.form_data as Partial<FormData>) }));
+      }
     }
-    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    await invalidarModulos(queryClient);
   };
 
   const fileName = `${docType.charAt(0).toUpperCase() + docType.slice(1)}_${formData.cliente.replace(/\s+/g, "_") || "Cliente"}.pdf`;
@@ -669,7 +727,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
             activeTab={docType}
             onTabChange={(type) => {
               setDocType(type);
-              setBlobUrl(null);
+              invalidarVistaPrevia();
             }}
           />
 
@@ -697,7 +755,7 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
             onViewHistory={() => navigate({ to: "/historial" })}
             onClear={() => {
               setFormData(emptyFormData);
-              setBlobUrl(null);
+              invalidarVistaPrevia();
               setSavedDocTypes(new Set());
               setSavedDocIds({});
               if (editId) navigate({ to: "/documentos", search: { editId: undefined, rentaId: undefined } });
@@ -712,7 +770,10 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
             }}
             onCalibrate={blobUrl ? () => setIsCalibrating(true) : undefined}
             preprintedMode={preprintedMode}
-            onTogglePreprinted={() => setPreprintedMode((prev) => !prev)}
+            onTogglePreprinted={() => {
+              setPreprintedMode((prev) => !prev);
+              invalidarVistaPrevia();
+            }}
           />
         </div>
       </div>

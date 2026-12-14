@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -56,10 +57,7 @@ export function FacturaConceptosPayments({ id, numero, formData }: {
     },
     onSuccess: () => {
       setMonto(""); setReferencia(""); setShowForm(false);
-      queryClient.invalidateQueries({ queryKey: ["pagos-factura-conceptos", id] });
-      queryClient.invalidateQueries({ queryKey: ["pagos"] });
-      queryClient.invalidateQueries({ queryKey: ["reportes-summary-v2"] });
-      queryClient.invalidateQueries({ queryKey: ["movements-table"] });
+      void invalidarModulos(queryClient);
       toast.success("Ingreso registrado");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -70,10 +68,7 @@ export function FacturaConceptosPayments({ id, numero, formData }: {
       if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pagos-factura-conceptos", id] });
-      queryClient.invalidateQueries({ queryKey: ["pagos"] });
-      queryClient.invalidateQueries({ queryKey: ["reportes-summary-v2"] });
-      queryClient.invalidateQueries({ queryKey: ["movements-table"] });
+      void invalidarModulos(queryClient);
       toast.success("Pago anulado");
     },
     onError: (e: Error) => toast.error(e.message),
