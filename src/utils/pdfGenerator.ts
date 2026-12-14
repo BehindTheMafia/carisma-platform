@@ -5,7 +5,8 @@ import { svg2pdf } from 'svg2pdf.js';
 import { type CalibrationOffsets, DEFAULT_OFFSETS } from './calibrationStorage';
 import { getVehicleImageUrl } from '@/components/vehicle-damage-report/vehicle-image';
 import firmaSelloUrl from '@/assets/firma y sello.png';
-import { esFacturaPorConceptos, calcularTotalConceptos, calcularImporteConcepto, facturaConceptosSchema } from '@/lib/factura-conceptos';
+import { esFacturaPorConceptos, calcularImporteConcepto, facturaConceptosSchema } from '@/lib/factura-conceptos';
+import { calcularMontosDocumento } from '@/lib/montos-documento';
 
 const logoUrl = '/logorent.png';
 
@@ -44,12 +45,12 @@ const COLORS = {
 
 const LEGAL_TEXT = 'Por medio de la presente se deja constancia que la transacción correspondiente a la reservación y uso del vehículo ha sido efectuada en condición de crédito, sujetándose el cliente a los términos y obligaciones pactadas, comprometiéndose a efectuar el pago correspondiente conforme a lo convenido entre ambas partes.';
 
-const fmt = (val) => {
+const fmtUSD = (val) => {
     const num = parseFloat(val);
     if (!num) return '';
     return `$${num.toFixed(2)}`;
 };
-const fmtc = (val) => {
+const fmtNIO = (val) => {
     const num = parseFloat(val);
     if (!num) return '';
     return `C$${num.toFixed(2)}`;
@@ -607,22 +608,11 @@ async function drawMoneySection(doc, W, ML, y, data) {
     y = await drawSectionHeader(doc, ICON_MONEY, 'RESUMEN DE MONTOS', y, W, ML); y += 2;
 
     const porConceptos = esFacturaPorConceptos(data);
-    const sub = porConceptos ? calcularTotalConceptos(data.conceptosFactura) : (parseFloat(data.dias) || 0) * (parseFloat(data.precio) || 0);
-
-    let choferTotal = 0, viaticosTotal = 0, hospedajeTotal = 0, viajeTotal = 0;
-    if (!porConceptos && data.hasOtrosServicios) {
-        choferTotal = (parseFloat(data.choferDias) || 0) * (parseFloat(data.choferPrecio) || 0);
-        viaticosTotal = (parseFloat(data.viaticosDias) || 0) * (parseFloat(data.viaticosPrecio) || 0);
-        hospedajeTotal = (parseFloat(data.hospedajeDias) || 0) * (parseFloat(data.hospedajePrecio) || 0);
-        viajeTotal = (parseFloat(data.viajeDias) || 0) * (parseFloat(data.viajePrecio) || 0);
-    }
-
-    const deposito = porConceptos ? 0 : parseFloat(data.deposito) || 0;
-
-    const tasa = parseFloat(data.tasa) || 36.6243;
-    const conceptosNIO = porConceptos && data.monedaConceptos === 'NIO';
-    const totalUSD = conceptosNIO ? sub / tasa : sub + deposito + choferTotal + viaticosTotal + hospedajeTotal + viajeTotal;
-    const totalNIO = conceptosNIO ? sub : totalUSD * tasa;
+    const { moneda, subtotal: sub, chofer: choferTotal, viaticos: viaticosTotal, hospedaje: hospedajeTotal,
+        viaje: viajeTotal, descuento, impuesto, extrasAdicionales, total, tasa, equivalente } = calcularMontosDocumento(data, data.docType);
+    const enCordobas = moneda === 'NIO';
+    const fmt = enCordobas ? fmtNIO : fmtUSD;
+    const fmtEquivalente = enCordobas ? fmtUSD : fmtNIO;
 
     const hasExtras = choferTotal > 0 || viaticosTotal > 0 || hospedajeTotal > 0 || viajeTotal > 0;
 
@@ -631,7 +621,7 @@ async function drawMoneySection(doc, W, ML, y, data) {
         if (!val) return '';
         return String(v);
     };
-    const esBlanco = totalUSD === 0 &&
+    const esBlanco = total === 0 &&
                      !data.cliente &&
                      !data.depositoLabel &&
                      !data.choferLabel &&
@@ -657,7 +647,7 @@ async function drawMoneySection(doc, W, ML, y, data) {
     const hasViaje = !!data.hasOtrosServicios && (parseFloat(data.viajeDias) > 0 || parseFloat(data.viajePrecio) > 0);
 
     const bodyRows = porConceptos ? (data.conceptosFactura || []).map(item => [
-        item.descripcion.trim(), String(item.cantidad), conceptosNIO ? fmtc(item.precioUnitario) : fmt(item.precioUnitario), conceptosNIO ? fmtc(calcularImporteConcepto(item)) : fmt(calcularImporteConcepto(item)),
+        item.descripcion.trim(), String(item.cantidad), fmt(item.precioUnitario), fmt(calcularImporteConcepto(item)),
     ]) : [
         hasExtras
             ? [hasRenta ? c('Renta del Vehículo') : '', hasRenta ? blank(data.dias) : '', hasRenta ? fmt(data.precio) : '', '', hasRenta ? fmt(sub) : '']
@@ -674,6 +664,9 @@ async function drawMoneySection(doc, W, ML, y, data) {
         hasExtras
             ? [hasHosp ? c(getCustomLabel('hospedaje', 'Hospedaje', data)) : '', hasHosp ? blank(data.hospedajeDias) : '', hasHosp ? fmt(data.hospedajePrecio) : '', '', hasHosp ? fmt(hospedajeTotal) : '']
             : [hasHosp ? c(getCustomLabel('hospedaje', 'Hospedaje', data)) : '', hasHosp ? blank(data.hospedajeDias) : '', hasHosp ? fmt(data.hospedajePrecio) : '', hasHosp ? fmt(hospedajeTotal) : ''],
+        ...([['Otros cargos', extrasAdicionales], ['Impuesto', impuesto], ['Descuento', -descuento]]
+          .filter(([, monto]) => Number(monto) !== 0)
+          .map(([label, monto]) => hasExtras ? [label, '', '', '', fmt(monto)] : [label, '', '', fmt(monto)])),
         ...(hasViaje ? [[c(getViajeDescription(data)), blank(data.viajeDias), fmt(data.viajePrecio), '', fmt(viajeTotal)]] : []),
     ];
 
@@ -689,8 +682,8 @@ async function drawMoneySection(doc, W, ML, y, data) {
         body: bodyRows,
         showFoot: porConceptos ? 'lastPage' : 'everyPage',
         foot: [
-            [{ content: conceptosNIO ? 'TOTAL CÓRDOBAS' : 'TOTAL USD', colSpan: footColSpan, styles: { halign: 'right', textColor: COLORS.PRIMARY_BLUE, fillColor: COLORS.LIGHT_BLUE } }, { content: conceptosNIO ? fmtc(totalNIO) : fmt(totalUSD), styles: { textColor: COLORS.PRIMARY_BLUE, fillColor: COLORS.LIGHT_BLUE } }],
-            [{ content: conceptosNIO ? `Equivalente en USD (Tasa: ${tasa})` : `Total en Córdobas (Tasa: ${tasa})`, colSpan: footColSpan, styles: { halign: 'right', fillColor: COLORS.LIGHT_BLUE, textColor: COLORS.PRIMARY_BLUE } }, { content: conceptosNIO ? fmt(totalUSD) : fmtc(totalNIO), styles: { fillColor: COLORS.LIGHT_BLUE, textColor: COLORS.PRIMARY_BLUE } }],
+            [{ content: enCordobas ? 'TOTAL CÓRDOBAS' : 'TOTAL USD', colSpan: footColSpan, styles: { halign: 'right', textColor: COLORS.PRIMARY_BLUE, fillColor: COLORS.LIGHT_BLUE } }, { content: fmt(total), styles: { textColor: COLORS.PRIMARY_BLUE, fillColor: COLORS.LIGHT_BLUE } }],
+            ...(equivalente === null ? [] : [[{ content: `Equivalente en ${enCordobas ? 'USD' : 'Córdobas'} (Tasa: ${tasa})`, colSpan: footColSpan, styles: { halign: 'right', fillColor: COLORS.LIGHT_BLUE, textColor: COLORS.PRIMARY_BLUE } }, { content: fmtEquivalente(equivalente), styles: { fillColor: COLORS.LIGHT_BLUE, textColor: COLORS.PRIMARY_BLUE } }]]),
         ],
         theme: 'grid',
         margin: { left: ML, right: ML },
@@ -827,18 +820,9 @@ async function genProforma(data) {
     y = await drawSectionHeader(doc, ICON_CAR, 'DETALLE DEL ALQUILER', y, W, ML);
     y += 2;
 
-    let sub = 0;
-    (data.vehiculos || []).forEach(v => sub += (parseFloat(v.days) || 0) * (parseFloat(v.price) || 0));
-
-    let choferTotal = 0, viaticosTotal = 0, hospedajeTotal = 0, viajeTotal = 0;
-    if (data.hasOtrosServicios) {
-        choferTotal = (parseFloat(data.choferDias) || 0) * (parseFloat(data.choferPrecio) || 0);
-        viaticosTotal = (parseFloat(data.viaticosDias) || 0) * (parseFloat(data.viaticosPrecio) || 0);
-        hospedajeTotal = (parseFloat(data.hospedajeDias) || 0) * (parseFloat(data.hospedajePrecio) || 0);
-        viajeTotal = (parseFloat(data.viajeDias) || 0) * (parseFloat(data.viajePrecio) || 0);
-    }
-
-    const total = sub + (parseFloat(data.deposito) || 0) + choferTotal + viaticosTotal + hospedajeTotal + viajeTotal;
+    const { moneda, chofer: choferTotal, viaticos: viaticosTotal, hospedaje: hospedajeTotal,
+        viaje: viajeTotal, descuento, impuesto, extrasAdicionales, total } = calcularMontosDocumento(data, 'proforma');
+    const fmt = moneda === 'NIO' ? fmtNIO : fmtUSD;
 
     const unifiedBody = [
         ...(data.vehiculos || []).map(v => [
@@ -850,6 +834,9 @@ async function genProforma(data) {
             fmt((parseFloat(v.days) || 0) * (parseFloat(v.price) || 0)),
         ]),
     ];
+    for (const [label, monto] of [['Otros cargos', extrasAdicionales], ['Impuesto', impuesto], ['Descuento', -descuento]]) {
+      if (monto) unifiedBody.push([label, '', '', '', '', fmt(monto)]);
+    }
     if (parseFloat(data.deposito) > 0) unifiedBody.push(['Depósito', '', '', '', '', fmt(data.deposito)]);
     if (choferTotal > 0) unifiedBody.push(['Servicio de Chofer', '', '', '', '', fmt(choferTotal)]);
     if (viaticosTotal > 0) unifiedBody.push(['Viáticos', '', '', '', '', fmt(viaticosTotal)]);
@@ -921,21 +908,27 @@ async function genContrato(data) {
     y = twoColRowCompact(doc, ML, y, 'Entrega (Fecha/Hora):', `${fmtDateStr(data.frec)} a las ${data.hrec || ''}`, W);
     y = twoColRowCompact(doc, ML, y, 'Devolución (Fecha/Hora):', `${fmtDateStr(data.fdev)} a las ${data.hdev || ''}`, W);
 
-    const sub = (parseFloat(data.dias) || 0) * (parseFloat(data.precio) || 0);
-    let choferTotal = 0;
-    if (data.hasOtrosServicios) {
-        choferTotal = (parseFloat(data.choferDias) || 0) * (parseFloat(data.choferPrecio) || 0);
-    }
-    const totalUSD = sub + (parseFloat(data.deposito) || 0) + choferTotal;
+    const { moneda, subtotal, deposito, chofer, viaticos, hospedaje, viaje, descuento, impuesto, extrasAdicionales, total } = calcularMontosDocumento(data, 'contrato');
+    const fmt = moneda === 'NIO' ? fmtNIO : fmtUSD;
 
     y = await drawSectionHeader(doc, ICON_MONEY, 'CONDICIONES ECONÓMICAS', y, W, ML);
     y = twoColRowCompact(doc, ML, y, 'Días de alquiler:', `${data.dias || 0}`, W);
-    y = twoColRowCompact(doc, ML, y, 'Valor del alquiler:', fmt(data.precio), W);
-    y = twoColRowCompact(doc, ML, y, 'Depósito en garantía:', fmt(data.deposito), W);
-    if (choferTotal > 0) {
-        y = twoColRowCompact(doc, ML, y, 'Chofer:', fmt(choferTotal), W);
+    y = twoColRowCompact(doc, ML, y, 'Tarifa por día:', fmt(data.precio), W);
+    y = twoColRowCompact(doc, ML, y, 'Subtotal de renta:', fmt(subtotal), W);
+    for (const [label, monto] of [['Otros cargos:', extrasAdicionales], ['Impuesto:', impuesto], ['Descuento:', -descuento]]) {
+      if (monto) y = twoColRowCompact(doc, ML, y, label, fmt(monto), W);
     }
-    y = twoColRowCompact(doc, ML, y, 'TOTAL:', fmt(totalUSD), W);
+    y = twoColRowCompact(doc, ML, y, `${getCustomLabel('deposito', 'Depósito en garantía', data)}:`, fmt(deposito), W);
+    const extras = [
+        [getCustomLabel('chofer', 'Chofer', data), chofer],
+        [getCustomLabel('viaticos', 'Viáticos', data), viaticos],
+        [getCustomLabel('hospedaje', 'Hospedaje', data), hospedaje],
+        ['Viaje', viaje],
+    ];
+    for (const [nombre, monto] of extras) {
+        if (monto > 0) y = twoColRowCompact(doc, ML, y, `${nombre}:`, fmt(monto), W);
+    }
+    y = twoColRowCompact(doc, ML, y, `TOTAL (${moneda === 'NIO' ? 'CÓRDOBAS' : 'USD'}):`, fmt(total), W);
 
     y = await drawSectionHeader(doc, ICON_CAR, 'ESTADO Y ACCESORIOS DEL VEHÍCULO AL MOMENTO DE LA ENTREGA', y, W, ML);
     doc.setFont('times', 'normal'); doc.setFontSize(8); doc.setTextColor(...COLORS.GRAY_TEXT);

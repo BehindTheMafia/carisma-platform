@@ -3,17 +3,18 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { type CalibrationOffsets, DEFAULT_OFFSETS } from './calibrationStorage';
 import { getLogoData, getCustomLabel, getViajeDescription } from './pdfGenerator';
-import { esFacturaPorConceptos, calcularTotalConceptos, calcularImporteConcepto, facturaConceptosSchema } from '@/lib/factura-conceptos';
+import { esFacturaPorConceptos, calcularImporteConcepto, facturaConceptosSchema } from '@/lib/factura-conceptos';
+import { calcularMontosDocumento } from '@/lib/montos-documento';
 
 const BLACK = [0, 0, 0];
 const WHITE = [255, 255, 255];
 
-const fmt = (val) => {
+const fmtUSD = (val) => {
     const num = parseFloat(val);
     if (!num) return '';
     return `$${num.toFixed(2)}`;
 };
-const fmtc = (val) => {
+const fmtNIO = (val) => {
     const num = parseFloat(val);
     if (!num) return '';
     return `C$${num.toFixed(2)}`;
@@ -241,21 +242,12 @@ export async function generateFacturaPreprinted(data, calibrationOffsets?: Calib
     y += 2;
 
     const porConceptos = esFacturaPorConceptos(data);
-    const sub = porConceptos ? calcularTotalConceptos(data.conceptosFactura) : (parseFloat(data.dias) || 0) * (parseFloat(data.precio) || 0);
-
-    let choferTotal = 0, viaticosTotal = 0, hospedajeTotal = 0, viajeTotal = 0;
-    if (!porConceptos && data.hasOtrosServicios) {
-        choferTotal = (parseFloat(data.choferDias) || 0) * (parseFloat(data.choferPrecio) || 0);
-        viaticosTotal = (parseFloat(data.viaticosDias) || 0) * (parseFloat(data.viaticosPrecio) || 0);
-        hospedajeTotal = (parseFloat(data.hospedajeDias) || 0) * (parseFloat(data.hospedajePrecio) || 0);
-        viajeTotal = (parseFloat(data.viajeDias) || 0) * (parseFloat(data.viajePrecio) || 0);
-    }
-
-    const deposito = porConceptos ? 0 : parseFloat(data.deposito) || 0;
-    const tasa = parseFloat(data.tasa) || 36.6243;
-    const conceptosNIO = porConceptos && data.monedaConceptos === 'NIO';
-    const totalUSD = conceptosNIO ? sub / tasa : sub + deposito + choferTotal + viaticosTotal + hospedajeTotal + viajeTotal;
-    const totalNIO = conceptosNIO ? sub : totalUSD * tasa;
+    const { moneda, subtotal: sub, chofer: choferTotal, viaticos: viaticosTotal, hospedaje: hospedajeTotal,
+        viaje: viajeTotal, descuento, impuesto, extrasAdicionales, total, equivalente } = calcularMontosDocumento(data, 'factura');
+    const enCordobas = moneda === 'NIO';
+    const fmt = enCordobas ? fmtNIO : fmtUSD;
+    const totalUSD = enCordobas ? equivalente : total;
+    const totalNIO = enCordobas ? total : equivalente;
     const hasExtras = choferTotal > 0 || viaticosTotal > 0 || hospedajeTotal > 0 || viajeTotal > 0;
     const blank = v => {
         const val = parseFloat(v);
@@ -271,7 +263,7 @@ export async function generateFacturaPreprinted(data, calibrationOffsets?: Calib
 
     // Identical body rows to original — empty strings '' for empty values
     const bodyRows = porConceptos ? (data.conceptosFactura || []).map(item => [
-        item.descripcion.trim(), String(item.cantidad), conceptosNIO ? fmtc(item.precioUnitario) : fmt(item.precioUnitario), conceptosNIO ? fmtc(calcularImporteConcepto(item)) : fmt(calcularImporteConcepto(item)),
+        item.descripcion.trim(), String(item.cantidad), fmt(item.precioUnitario), fmt(calcularImporteConcepto(item)),
     ]) : [
         hasExtras
             ? [hasRenta ? 'Renta del Vehículo' : '', hasRenta ? blank(data.dias) : '', hasRenta ? fmt(data.precio) : '', '', hasRenta ? fmt(sub) : '']
@@ -288,6 +280,9 @@ export async function generateFacturaPreprinted(data, calibrationOffsets?: Calib
         hasExtras
             ? [hasHosp ? getCustomLabel('hospedaje', 'Hospedaje', data) : '', hasHosp ? blank(data.hospedajeDias) : '', hasHosp ? fmt(data.hospedajePrecio) : '', '', hasHosp ? fmt(hospedajeTotal) : '']
             : [hasHosp ? getCustomLabel('hospedaje', 'Hospedaje', data) : '', hasHosp ? blank(data.hospedajeDias) : '', hasHosp ? fmt(data.hospedajePrecio) : '', hasHosp ? fmt(hospedajeTotal) : ''],
+        ...([['Otros cargos', extrasAdicionales], ['Impuesto', impuesto], ['Descuento', -descuento]]
+          .filter(([, monto]) => Number(monto) !== 0)
+          .map(([label, monto]) => hasExtras ? [label, '', '', '', fmt(monto)] : [label, '', '', fmt(monto)])),
         ...(hasViaje ? [[getViajeDescription(data), blank(data.viajeDias), fmt(data.viajePrecio), '', fmt(viajeTotal)]] : []),
     ];
 
@@ -305,8 +300,8 @@ export async function generateFacturaPreprinted(data, calibrationOffsets?: Calib
         body: bodyRows,
         showFoot: porConceptos ? 'lastPage' : 'everyPage',
         foot: [
-            [{ content: '', colSpan: footColSpan, styles: { halign: 'right', textColor: WHITE, fillColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }, { content: fmt(totalUSD), styles: { textColor: BLACK, fillColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }],
-            [{ content: '', colSpan: footColSpan, styles: { halign: 'right', fillColor: WHITE, textColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }, { content: fmtc(totalNIO), styles: { fillColor: WHITE, textColor: BLACK, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }],
+            [{ content: '', colSpan: footColSpan, styles: { halign: 'right', textColor: WHITE, fillColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }, { content: fmtUSD(totalUSD), styles: { textColor: BLACK, fillColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }],
+            [{ content: '', colSpan: footColSpan, styles: { halign: 'right', fillColor: WHITE, textColor: WHITE, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }, { content: fmtNIO(totalNIO), styles: { fillColor: WHITE, textColor: BLACK, fontStyle: 'bold', lineColor: WHITE, lineWidth: 0 } }],
         ],
         theme: 'grid',
         margin: { left: ML, right: ML },
