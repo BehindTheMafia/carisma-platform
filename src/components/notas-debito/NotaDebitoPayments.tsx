@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -38,9 +39,7 @@ export function NotaDebitoPayments({ nota }: { nota: NotaDebitoRow }) {
   const saldo = Math.max(0, Math.round((total - pagado) * 100) / 100);
   const estado = total > 0 && saldo <= 0 ? "Pagada" : pagado > 0 ? "Pago parcial" : "Sin pagar";
   const invalidate = () => {
-    for (const key of [["pagos-nota-debito", nota.id], ["pagos-notas-list"], ["pagos"], ["notas-debito"], ["reportes-summary-v2"], ["movements-table"]]) {
-      queryClient.invalidateQueries({ queryKey: key });
-    }
+    void invalidarModulos(queryClient);
   };
   const add = useMutation({
     mutationFn: async () => {

@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -323,10 +324,7 @@ export function NotaDebitoForm({
     },
     onSuccess: (res) => {
       toast.success(res.estado === "emitida" ? "Nota de Débito emitida con éxito" : "Guardado en borrador");
-      queryClient.invalidateQueries({ queryKey: ["notas-debito"] });
-      queryClient.invalidateQueries({ queryKey: ["reportes"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["historial"] });
+      void invalidarModulos(queryClient);
       if (onSaved) onSaved(res.id);
     },
     onError: (e: Error) => toast.error(e.message),
@@ -381,8 +379,7 @@ export function NotaDebitoForm({
 
       setFormData((prev) => ({ ...prev, estado: "anulada" }));
       toast.success("Nota de Débito anulada");
-      queryClient.invalidateQueries({ queryKey: ["notas-debito"] });
-      queryClient.invalidateQueries({ queryKey: ["reportes"] });
+      void invalidarModulos(queryClient);
       setConfirmAnular(false);
     } catch (e) {
       toast.error((e as Error).message);
