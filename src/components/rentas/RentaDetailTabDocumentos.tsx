@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -49,13 +50,14 @@ export function RentaDetailTabDocumentos({ rentaId, numeroOficial }: { rentaId: 
         .from("contratos")
         .select("id, numero, tipo, pdf_url, estado, fecha, created_at, form_data")
         .eq("renta_id", rentaId)
+        .is("deleted_at", null)
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as DocumentoRow[];
     },
   });
 
-  const docsByTipo = new Map(docs.map((d) => [d.tipo, d]));
+  const docsByTipo = new Map([...docs].reverse().map((d) => [d.tipo, d]));
 
   const anularM = useMutation({
     mutationFn: async (id: string) => {
@@ -64,7 +66,7 @@ export function RentaDetailTabDocumentos({ rentaId, numeroOficial }: { rentaId: 
     },
     onSuccess: () => {
       toast.success("Documento anulado");
-      queryClient.invalidateQueries({ queryKey: ["documentos-renta", rentaId] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -76,7 +78,7 @@ export function RentaDetailTabDocumentos({ rentaId, numeroOficial }: { rentaId: 
     },
     onSuccess: () => {
       toast.success("Documento eliminado");
-      queryClient.invalidateQueries({ queryKey: ["documentos-renta", rentaId] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });

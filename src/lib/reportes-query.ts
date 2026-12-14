@@ -1,3 +1,4 @@
+import { diasFacturablesRenta, horaRentaISO, hoyEnManagua, sumarDiasFecha, vencimientoRenta } from "@/lib/horario-renta";
 import { supabase } from "@/integrations/supabase/client";
 import type { Moneda } from "@/lib/format";
 import { desglosarCobros, enPeriodo, fechaContable, costosSubrentaEnPeriodo, esGastoOperativo } from "@/lib/contabilidad-rentas";
@@ -68,16 +69,16 @@ export async function fetchReportesSummary(
   dateTo: string,
   monedaPrincipal: Moneda = "NIO",
 ): Promise<ReportesRaw> {
-  const rangeFrom = new Date(dateFrom).toISOString();
-  const rangeTo = new Date(new Date(dateTo).getTime() + 86400000).toISOString();
+  const rangeFrom = horaRentaISO(dateFrom, "00:00")!;
+  const rangeTo = horaRentaISO(sumarDiasFecha(dateTo, 1), "00:00")!;
 
   const durationMs = new Date(dateTo).getTime() - new Date(dateFrom).getTime();
-  const prevRangeFrom = new Date(new Date(dateFrom).getTime() - durationMs).toISOString();
+  const prevRangeFrom = new Date(Date.parse(rangeFrom) - durationMs - 86400000).toISOString();
   const prevDateFrom = new Date(new Date(dateFrom).getTime() - durationMs - 86400000).toISOString().slice(0, 10);
   const prevDateTo = new Date(new Date(dateFrom).getTime() - 86400000).toISOString().slice(0, 10);
 
   const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = hoyEnManagua();
   const in30 = new Date(today.getTime() + 30 * 86400000).toISOString().slice(0, 10);
   const in60 = new Date(today.getTime() + 60 * 86400000).toISOString().slice(0, 10);
   const in7 = new Date(today.getTime() + 7 * 86400000).toISOString();
@@ -86,12 +87,12 @@ export async function fetchReportesSummary(
     await Promise.all([
       supabase
         .from("rentas")
-        .select("id, estado, vehiculo_id, fecha_inicio, fecha_devolucion, fecha_devolucion_real, total, deposito, moneda, dias, tarifa_subarriendo, vehiculos(clasificacion,costo_subarriendo)")
+        .select("id, estado, vehiculo_id, fecha_inicio, fecha_devolucion, fecha_devolucion_real, horario_confirmado, total, deposito, moneda, dias, tarifa_subarriendo, vehiculos(clasificacion,costo_subarriendo)")
         .is("deleted_at", null),
 
       supabase
         .from("rentas")
-        .select("id, estado, vehiculo_id, fecha_inicio, fecha_devolucion, fecha_devolucion_real, total, moneda")
+        .select("id, estado, vehiculo_id, fecha_inicio, fecha_devolucion, fecha_devolucion_real, horario_confirmado, total, moneda")
         .is("deleted_at", null)
         .lt("fecha_inicio", rangeFrom)
         .gte("fecha_devolucion", prevRangeFrom),
@@ -174,7 +175,7 @@ export async function fetchReportesSummary(
       .is("deleted_at", null) as typeof vehiculosResult;
   }
 
-  const rs = (rentas.data ?? []).filter(r => r.fecha_inicio < rangeTo && r.fecha_devolucion >= rangeFrom);
+  const rs = (rentas.data ?? []).filter(r => vencimientoRenta(r.fecha_inicio, r.horario_confirmado) < Date.parse(rangeTo) && vencimientoRenta(r.fecha_devolucion, r.horario_confirmado) > Date.parse(rangeFrom));
   const rsPrev = rentasPrev.data ?? [];
   const vs = vehiculosResult.data ?? [];
 
@@ -239,16 +240,6 @@ export async function fetchReportesSummary(
   const ingresosPropiosByMoneda: Record<string, number> = mergeByMoneda(ndCurrentByMoneda, sumByMoneda(conceptosPeriodo.map(p => ({ total: p.monto, moneda: p.moneda }))));
   const ingresosSubrentadosByMoneda: Record<string, number> = {};
 
-  const diasRenta = (r: { fecha_inicio?: string; fecha_devolucion?: string }): number =>
-    r.fecha_inicio && r.fecha_devolucion
-      ? Math.max(
-          1,
-          Math.ceil(
-            (new Date(r.fecha_devolucion).getTime() - new Date(r.fecha_inicio).getTime()) / 86400000,
-          ),
-        )
-      : 0;
-
   for (const r of rentasCobradas) {
     const veh = vehMap.get(r.vehiculo_id);
     const totalRenta = Number(r.total ?? 0);
@@ -273,8 +264,10 @@ export async function fetchReportesSummary(
   const totalDurationDays = rsFinalizadas.reduce((sum, r) => {
     if (r.fecha_inicio && (r.fecha_devolucion || r.fecha_devolucion_real)) {
       const end = r.fecha_devolucion_real ?? r.fecha_devolucion;
-      const diff = new Date(end).getTime() - new Date(r.fecha_inicio).getTime();
-      return sum + Math.max(1, Math.round(diff / 86400000));
+      return sum + diasFacturablesRenta(
+        new Date(vencimientoRenta(r.fecha_inicio, r.horario_confirmado)).toISOString(),
+        new Date(vencimientoRenta(end, !!r.fecha_devolucion_real || r.horario_confirmado)).toISOString(),
+      );
     }
     return sum;
   }, 0);
@@ -338,14 +331,14 @@ export async function fetchReportesSummary(
 
   const occupancySeries = rentasSeries.map((item) => {
     const [y, m] = item.mes.split("-").map(Number);
-    const monthStart = Date.UTC(y, m - 1, 1);
-    const monthEnd = Date.UTC(y, m, 1);
+    const monthStart = Date.UTC(y, m - 1, 1, 6);
+    const monthEnd = Date.UTC(y, m, 1, 6);
     const daysInMonth = (monthEnd - monthStart) / 86400000;
     let rentedDays = 0;
     for (const r of rs) {
       if (r.estado !== "activa") continue;
-      const start = new Date(r.fecha_inicio).getTime();
-      const end = new Date(r.fecha_devolucion).getTime();
+      const start = vencimientoRenta(r.fecha_inicio, r.horario_confirmado);
+      const end = vencimientoRenta(r.fecha_devolucion, r.horario_confirmado);
       const ovStart = Math.max(start, monthStart);
       const ovEnd = Math.min(end, monthEnd);
       if (ovEnd > ovStart) rentedDays += (ovEnd - ovStart) / 86400000;

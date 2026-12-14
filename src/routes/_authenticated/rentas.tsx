@@ -1,10 +1,10 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { FileText, Plus, Pencil, Trash2, Search, RotateCcw, Loader2, ArrowDown, ArrowUp } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { differenceInCalendarDays } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatCurrency, formatDate, type Moneda } from "@/lib/format";
+import { formatCurrency, type Moneda } from "@/lib/format";
+import { desglosarHorarioRenta, hoyEnManagua, mostrarHorarioRenta, vencimientoRenta } from "@/lib/horario-renta";
 import { RENTA_ESTADO_COLORS } from "@/lib/constants";
 import { RentaDetailPanel } from "@/components/rentas/RentaDetailPanel";
 import { RentaForm } from "@/components/rentas/RentaForm";
@@ -28,6 +29,7 @@ type Renta = {
   fecha_inicio: string;
   fecha_devolucion: string;
   fecha_devolucion_real: string | null;
+  horario_confirmado: boolean;
   dias: number;
   tarifa: number;
   subtotal: number;
@@ -151,10 +153,7 @@ function RentasPage() {
     },
     onSuccess: () => {
       toast.success("Renta eliminada");
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["reportes-summary-v2"] });
-      queryClient.invalidateQueries({ queryKey: ["movements-table"] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -189,18 +188,14 @@ function RentasPage() {
 
   const handleCreateSuccess = (rentaId: string) => {
     setShowCreate(false);
-    queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
+    void invalidarModulos(queryClient);
     setSelectedRentaId(rentaId);
     setPagosTab(false);
   };
 
   const handleEditSuccess = (rentaId: string) => {
     setEditRentaId(null);
-    queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
-    queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    queryClient.invalidateQueries({ queryKey: ["reportes-summary-v2"] });
-    queryClient.invalidateQueries({ queryKey: ["movements-table"] });
+    void invalidarModulos(queryClient);
     setSelectedRentaId(rentaId);
     setPagosTab(false);
   };
@@ -342,19 +337,20 @@ function RentasPage() {
                   <TableCell>
                     {r.vehiculos ? `${r.vehiculos.codigo} · ${r.vehiculos.placa}` : "—"}
                   </TableCell>
-                  <TableCell>{formatDate(r.fecha_inicio)}</TableCell>
-                  <TableCell>{formatDate(r.fecha_devolucion)}</TableCell>
+                  <TableCell>{mostrarHorarioRenta(r.fecha_inicio, r.horario_confirmado)}</TableCell>
+                  <TableCell>{mostrarHorarioRenta(r.fecha_devolucion, r.horario_confirmado)}</TableCell>
                   <TableCell>
                     {(() => {
                       if (r.estado === "finalizada")
                         return <span className="text-muted-foreground">{r.dias} día(s)</span>;
                       if (r.estado === "cancelada")
                         return <span className="text-muted-foreground">—</span>;
-                      const diff = differenceInCalendarDays(new Date(r.fecha_devolucion), new Date());
-                      if (diff < 0)
+                      const { fecha, hora } = desglosarHorarioRenta(r.fecha_devolucion, r.horario_confirmado);
+                      const diff = (Date.parse(fecha) - Date.parse(hoyEnManagua())) / 86_400_000;
+                      if (diff < 0 || (hora && vencimientoRenta(r.fecha_devolucion, r.horario_confirmado) < Date.now()))
                         return (
                           <span className="font-medium text-rose-600 dark:text-rose-400">
-                            {Math.abs(diff)} día(s) vencido
+                            {diff < 0 ? `${Math.abs(diff)} día(s) vencido` : "Vencida hoy"}
                           </span>
                         );
                       if (diff === 0)

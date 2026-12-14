@@ -13,11 +13,16 @@ import {
 import { INSPECTION_VEHICLE_TYPES, getInspectionVehicleType } from "@/lib/vehicle-types";
 import { Combobox } from "@/components/ui/combobox";
 import { ALL_ACCESORIOS, accesoriosFromArray, type AccesoriosMap } from "@/constants/accesorios";
-import { calcularTotalConceptos, nuevoConceptoFactura, type ConceptoFactura } from "@/lib/factura-conceptos";
+import { nuevoConceptoFactura, type ConceptoFactura } from "@/lib/factura-conceptos";
+import { convertCurrency, formatCurrency, type Moneda } from "@/lib/format";
+import { calcularMontosDocumento } from "@/lib/montos-documento";
+import { CedulaFotos } from "@/components/clientes/CedulaFotos";
 import { ConceptosFacturaForm } from "./ConceptosFacturaForm";
 
 interface Vehiculo {
   id: number;
+  vehiculoId?: string;
+  placa?: string;
   name: string;
   model: string;
   days: number;
@@ -34,6 +39,13 @@ export interface CompanyData {
 }
 
 export interface FormData {
+  horarioConfirmado?: boolean;
+  descuento?: number;
+  impuesto?: number;
+  extrasAdicionales?: number;
+  clienteId?: string;
+  vehiculoId?: string;
+  moneda?: Moneda;
   facturaModo?: "renta" | "conceptos";
   monedaConceptos?: "USD" | "NIO";
   conceptosFactura?: ConceptoFactura[];
@@ -107,6 +119,7 @@ interface AvailableVehicle {
   tipo_vehiculo: string | null;
   transmision: string | null;
   tarifa_diaria: number;
+  moneda: Moneda;
   accesorios: string[] | null;
 }
 
@@ -137,6 +150,18 @@ export function ContratoForm({
   availableVehicles,
   availableClients,
 }: ContratoFormProps) {
+  const isProforma = docType === "proforma";
+  const isConceptos = docType === "factura" && formData.facturaModo === "conceptos";
+  const conceptos = formData.conceptosFactura ?? [];
+  const { moneda, monedaEquivalente, subtotal, viaje, total, tasa, equivalente } = calcularMontosDocumento(formData, docType);
+  const etiquetaMoneda = moneda === "NIO" ? "C$" : "USD";
+
+  const tarifaDesdeFlota = (vehiculo: AvailableVehicle) => {
+    if (vehiculo.moneda === moneda) return vehiculo.tarifa_diaria;
+    if (tasa <= 0) return 0;
+    return Math.round(convertCurrency(vehiculo.tarifa_diaria, vehiculo.moneda, moneda, tasa) * 100) / 100;
+  };
+
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
   ) => {
@@ -163,6 +188,7 @@ export function ContratoForm({
     const v = availableVehicles.find((v) => v.id === vehicleId);
     if (!v) return;
 
+    onChange("vehiculoId", v.id);
     onChange("vehiculo", `${v.marca} ${v.modelo}`);
     onChange("modelo", `${v.modelo} ${v.anio}`);
     onChange("tipoVehiculo", getInspectionVehicleType(v.tipo_vehiculo));
@@ -173,7 +199,7 @@ export function ContratoForm({
     onChange("placa", v.placa);
     onChange("detalles", v.color || "");
     onChange("color", v.color || "");
-    onChange("precio", v.tarifa_diaria);
+    onChange("precio", tarifaDesdeFlota(v));
     if (v.accesorios) {
       onChange("accesorios", accesoriosFromArray(v.accesorios));
     }
@@ -183,6 +209,7 @@ export function ContratoForm({
     const c = availableClients.find((c) => c.id === clientId);
     if (!c) return;
 
+    onChange("clienteId", c.id);
     onChange("cliente", c.nombre);
     onChange("ruc", c.documento);
     onChange("correo", c.correo || "");
@@ -201,54 +228,17 @@ export function ContratoForm({
         veh.id === id
           ? {
               ...veh,
+              vehiculoId: v.id,
+              placa: v.placa,
               name: `${v.marca} ${v.modelo}`,
               model: `${v.modelo} ${v.anio}`,
-              price: v.tarifa_diaria,
+              price: tarifaDesdeFlota(v),
               color: v.color || "",
             }
           : veh,
       ),
     );
   };
-
-  const isProforma = docType === "proforma";
-  const isConceptos = docType === "factura" && formData.facturaModo === "conceptos";
-  const conceptos = formData.conceptosFactura ?? [];
-  const monedaConceptos = formData.monedaConceptos ?? "USD";
-
-  let subtotal = 0;
-  if (isConceptos) {
-    subtotal = calcularTotalConceptos(conceptos);
-  } else if (isProforma) {
-    subtotal = formData.vehiculos.reduce(
-      (acc, v) => acc + parseFloat(String(v.days || 0)) * parseFloat(String(v.price || 0)),
-      0,
-    );
-  } else {
-    subtotal = parseFloat(String(formData.dias || 0)) * parseFloat(String(formData.precio || 0));
-  }
-
-  let extraCost = 0;
-  if (!isConceptos && formData.hasOtrosServicios) {
-    extraCost +=
-      (parseFloat(String(formData.choferDias)) || 0) *
-      (parseFloat(String(formData.choferPrecio)) || 0);
-    extraCost +=
-      (parseFloat(String(formData.viaticosDias)) || 0) *
-      (parseFloat(String(formData.viaticosPrecio)) || 0);
-    extraCost +=
-      (parseFloat(String(formData.hospedajeDias)) || 0) *
-      (parseFloat(String(formData.hospedajePrecio)) || 0);
-    extraCost +=
-      (parseFloat(String(formData.viajeDias)) || 0) *
-      (parseFloat(String(formData.viajePrecio)) || 0);
-  }
-
-  const tasa = parseFloat(String(formData.tasa)) || 0;
-  const totalUSD = isConceptos && monedaConceptos === "NIO"
-    ? (tasa > 0 ? subtotal / tasa : 0)
-    : subtotal + (isConceptos ? 0 : (parseFloat(String(formData.deposito)) || 0) + extraCost);
-  const totalNIO = isConceptos && monedaConceptos === "NIO" ? subtotal : totalUSD * tasa;
 
   return (
     <div className="bg-card rounded-xl border border-border p-4 sm:p-6 space-y-8">
@@ -270,7 +260,7 @@ export function ContratoForm({
           {isConceptos && (
             <div className="mt-3 space-y-1.5">
               <label htmlFor="moneda-conceptos" className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider">Moneda de los conceptos</label>
-              <select id="moneda-conceptos" value={monedaConceptos} onChange={(e) => onChange("monedaConceptos", e.target.value)} className="w-full bg-muted/50 border border-input text-foreground rounded-lg px-3 py-2.5 text-sm">
+              <select id="moneda-conceptos" value={moneda} onChange={(e) => onChange("monedaConceptos", e.target.value)} className="w-full bg-muted/50 border border-input text-foreground rounded-lg px-3 py-2.5 text-sm">
                 <option value="USD">Dólares (USD)</option>
                 <option value="NIO">Córdobas (C$)</option>
               </select>
@@ -375,7 +365,7 @@ export function ContratoForm({
                   value: c.id,
                   label: `${c.nombre} (${c.documento})`,
                 }))}
-                value={availableClients.find((c) => c.nombre === formData.cliente)?.id}
+                value={formData.clienteId || availableClients.find((c) => c.documento === formData.ruc)?.id}
                 onSelect={handleSelectClient}
                 placeholder="— Seleccionar cliente existente —"
                 searchPlaceholder="Buscar por nombre o documento..."
@@ -474,6 +464,10 @@ export function ContratoForm({
         )}
       </section>
 
+      {(formData.clienteId || availableClients.find((c) => c.documento === formData.ruc)?.id) && (
+        <CedulaFotos clienteId={formData.clienteId || availableClients.find((c) => c.documento === formData.ruc)!.id} />
+      )}
+
       {/* Vehículos (PROFORMA MÚLTIPLE) */}
       {isProforma && (
         <section>
@@ -502,7 +496,7 @@ export function ContratoForm({
                         value: av.id,
                         label: `${av.codigo} · ${av.placa} — ${av.marca} ${av.modelo} (${av.anio})`,
                       }))}
-                      value={availableVehicles.find((av) => `${av.marca} ${av.modelo}` === v.name)?.id}
+                      value={v.vehiculoId || availableVehicles.find((av) => av.placa === v.placa)?.id}
                       onSelect={(vehicleId) => handleSelectProformaVehicle(v.id, vehicleId)}
                       placeholder="— Seleccionar vehículo existente —"
                       searchPlaceholder="Buscar vehículo..."
@@ -549,7 +543,7 @@ export function ContratoForm({
                   </div>
                   <div>
                     <label className="text-[10px] font-bold text-muted-foreground uppercase">
-                      Precio/Día ($)
+                      Precio/Día ({etiquetaMoneda})
                     </label>
                     <input
                       type="number"
@@ -590,7 +584,7 @@ export function ContratoForm({
                     value: v.id,
                     label: `${v.codigo} · ${v.placa} — ${v.marca} ${v.modelo} (${v.anio})`,
                   }))}
-                  value={availableVehicles.find((av) => `${av.marca} ${av.modelo}` === formData.vehiculo)?.id}
+                  value={formData.vehiculoId || availableVehicles.find((av) => av.placa === formData.placa)?.id}
                   onSelect={handleSelectVehicle}
                   placeholder="— Seleccionar vehículo existente —"
                   searchPlaceholder="Buscar vehículo..."
@@ -835,11 +829,25 @@ export function ContratoForm({
       )}
 
       {/* Montos */}
-      {isConceptos && <ConceptosFacturaForm conceptos={conceptos} moneda={monedaConceptos} onChange={(items) => onChange("conceptosFactura", items)} />}
+      {isConceptos && <ConceptosFacturaForm conceptos={conceptos} moneda={moneda} onChange={(items) => onChange("conceptosFactura", items)} />}
       <section>
         <h2 className="flex items-center gap-2 text-sm font-bold text-primary border-b-2 border-gold pb-2 mb-4 uppercase tracking-wide">
           <DollarSign className="size-4" /> Resumen de Montos
         </h2>
+
+        {!isConceptos && (
+          <div className="mb-4 space-y-1.5">
+            <label htmlFor="moneda-documento" className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Moneda del documento
+            </label>
+            <select id="moneda-documento" name="moneda" value={moneda} onChange={handleChange}
+              className="w-full sm:max-w-xs bg-muted/50 border border-input text-foreground rounded-lg px-3 py-2.5 text-sm">
+              <option value="USD">Dólares (USD)</option>
+              <option value="NIO">Córdobas (C$)</option>
+            </select>
+            <p className="text-xs text-muted-foreground">Los importes escritos conservan su valor al cambiar la moneda.</p>
+          </div>
+        )}
 
         {!isProforma && !isConceptos && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 bg-muted/50 p-4 rounded-xl border border-border">
@@ -858,7 +866,7 @@ export function ContratoForm({
             </div>
             <div>
               <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Monto por Día (USD)
+                Monto por Día ({etiquetaMoneda})
               </label>
               <input
                 type="number"
@@ -872,20 +880,32 @@ export function ContratoForm({
             </div>
             <div>
               <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Subtotal Renta (USD)
+                Subtotal Renta ({etiquetaMoneda})
               </label>
               <div className="w-full bg-muted border border-transparent text-muted-foreground font-semibold rounded-lg px-3 py-2.5 text-sm cursor-not-allowed">
-                ${subtotal.toFixed(2)}
+                {formatCurrency(subtotal, moneda)}
               </div>
             </div>
           </div>
         )}
 
+        {!isConceptos && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+            {([['descuento', 'Descuento'], ['impuesto', 'Impuesto'], ['extrasAdicionales', 'Otros cargos']] as const).map(([campo, label]) => (
+              <label key={campo} className="text-xs font-semibold text-muted-foreground">
+                {label} ({etiquetaMoneda})
+                <input type="number" min="0" step="0.01" value={formData[campo] ?? 0}
+                  onChange={(e) => onChange(campo, Number(e.target.value))}
+                  className="mt-1 w-full bg-background border border-input rounded-lg px-3 py-2.5 text-sm" />
+              </label>
+            ))}
+          </div>
+        )}
         {!isConceptos && <>
         <div className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
-              Depósito / Anticipo (USD)
+              Depósito / Anticipo ({etiquetaMoneda})
             </label>
             <input
               type="number"
@@ -953,7 +973,7 @@ export function ContratoForm({
                   </div>
                   <div className="w-1/2">
                     <label className="text-[10px] text-muted-foreground font-bold uppercase">
-                      Precio/Día ($)
+                      Precio/Día ({etiquetaMoneda})
                     </label>
                     <input
                       type="number"
@@ -1000,7 +1020,7 @@ export function ContratoForm({
                   </div>
                   <div className="w-1/2">
                     <label className="text-[10px] text-muted-foreground font-bold uppercase">
-                      Precio/Día ($)
+                      Precio/Día ({etiquetaMoneda})
                     </label>
                     <input
                       type="number"
@@ -1047,7 +1067,7 @@ export function ContratoForm({
                   </div>
                   <div className="w-1/2">
                     <label className="text-[10px] text-muted-foreground font-bold uppercase">
-                      Precio/Día ($)
+                      Precio/Día ({etiquetaMoneda})
                     </label>
                     <input
                       type="number"
@@ -1084,7 +1104,7 @@ export function ContratoForm({
                     ["viajeHoraInicio", "Hora de inicio", "time", ""],
                     ["viajeHoraFin", "Hora de finalización", "time", ""],
                     ["viajeDias", "Días", "number", ""],
-                    ["viajePrecio", "Precio por día ($)", "number", ""],
+                    ["viajePrecio", `Precio por día (${etiquetaMoneda})`, "number", ""],
                   ] as const).map(([name, label, type, placeholder]) => (
                     <label key={name} className="block text-[10px] text-muted-foreground font-bold uppercase">
                       {label}
@@ -1101,7 +1121,9 @@ export function ContratoForm({
                     </label>
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground mt-2">El importe del viaje es días × precio por día.</p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Subtotal del viaje <span className="ml-1 font-semibold text-foreground">{formatCurrency(viaje, moneda)}</span>
+                </p>
               </div>
             </div>
           </div>
@@ -1114,14 +1136,14 @@ export function ContratoForm({
             <p className="text-xs text-primary-foreground/70 font-bold uppercase tracking-wider mb-1">
               Total a Pagar
             </p>
-            <p className="text-3xl font-extrabold text-gold">{isConceptos && monedaConceptos === "NIO" ? `C$${totalNIO.toFixed(2)}` : `$${totalUSD.toFixed(2)}`}</p>
+            <p className="text-3xl font-extrabold text-gold">{formatCurrency(total, moneda)}</p>
           </div>
 
           {!isProforma && (
             <div className="w-full sm:w-auto border-t sm:border-t-0 sm:border-l border-primary-foreground/20 pt-4 sm:pt-0 sm:pl-6">
               <div className="flex items-center gap-3 mb-2">
                 <label className="text-xs text-primary-foreground/70 font-bold uppercase">
-                  Tasa (C$)
+                  Tasa (C$ por USD)
                 </label>
                 <input
                   type="number"
@@ -1129,10 +1151,12 @@ export function ContratoForm({
                   value={formData.tasa}
                   onChange={handleChange}
                   className="w-24 h-8 px-2 py-1 text-xs text-foreground bg-background border border-input rounded outline-none focus:border-gold"
-                  step="0.01"
+                  step="0.0001"
+                  min="0.0001"
                 />
               </div>
-              <p className="text-xl font-bold text-right">{isConceptos && monedaConceptos === "NIO" ? `$${totalUSD.toFixed(2)} USD` : `C$${totalNIO.toFixed(2)}`}</p>
+              <p className="text-sm text-right">Equivalente en {monedaEquivalente === "NIO" ? "córdobas" : "dólares"}</p>
+              <p className="text-xl font-bold text-right">{equivalente === null ? "—" : formatCurrency(equivalente, monedaEquivalente)}</p>
             </div>
           )}
         </div>

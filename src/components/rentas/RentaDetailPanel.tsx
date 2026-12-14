@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState, useEffect } from "react";
 import { FileSignature, CreditCard, ClipboardCheck, Clock, User, Car, Play, SquareCheckBig, Ban, Loader2, DollarSign, Save } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,9 +14,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency } from "@/lib/format";
+import { desglosarHorarioRenta, hoyEnManagua, mostrarHorarioRenta, vencimientoRenta } from "@/lib/horario-renta";
 import { RENTA_ESTADO_COLORS, ESTADO_FINANCIERO_COLORS, ESTADO_FINANCIERO_LABELS } from "@/lib/constants";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CedulaFotos } from "@/components/clientes/CedulaFotos";
 import { RentaDetailTabDocumentos } from "./RentaDetailTabDocumentos";
 import { RentaDetailTabPayments } from "./RentaDetailTabPayments";
 import { RentaDetailTabInspections } from "./RentaDetailTabInspections";
@@ -31,6 +34,7 @@ type RentaRow = {
   vehiculo_id: string;
   fecha_inicio: string;
   fecha_devolucion: string;
+  horario_confirmado: boolean;
   dias: number;
   total: number;
   moneda: string;
@@ -89,9 +93,7 @@ export function RentaDetailPanel({
       };
       toast.success(labels[variables.nuevoEstado] ?? "Estado actualizado");
       logRentaEvent(rentaId, "estado_actualizado", `Operativo: ${variables.nuevoEstado}`);
-      queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -140,8 +142,7 @@ export function RentaDetailPanel({
     onSuccess: () => {
       toast.success("Nº de expediente guardado");
       setNumeroDirty(false);
-      queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -162,9 +163,9 @@ export function RentaDetailPanel({
 
   if (!renta) return null;
 
-  const diffMs = new Date(renta.fecha_devolucion).getTime() - new Date().getTime();
-  const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-  const isOverdue = diffDays < 0 && renta.estado !== "finalizada" && renta.estado !== "cancelada";
+  const { fecha, hora } = desglosarHorarioRenta(renta.fecha_devolucion, renta.horario_confirmado);
+  const diffDays = (Date.parse(fecha) - Date.parse(hoyEnManagua())) / 86_400_000;
+  const isOverdue = diffDays < 0 || (hora && vencimientoRenta(renta.fecha_devolucion, renta.horario_confirmado) < Date.now());
 
   return (
     <Sheet open onOpenChange={() => onClose()}>
@@ -242,18 +243,18 @@ export function RentaDetailPanel({
                   <span className="text-muted-foreground">—</span>
                 ) : isOverdue ? (
                   <span className="text-rose-600 font-semibold">
-                    {Math.abs(diffDays)} día(s) vencido
+                    {diffDays < 0 ? `${Math.abs(diffDays)} día(s) vencido` : "Vencida hoy"}
                   </span>
                 ) : diffDays <= 3 ? (
                   <span className="text-amber-600 font-semibold">
-                    {diffDays} día(s) restante(s)
+                    {diffDays === 0 ? "Hoy" : `${diffDays} día(s) restante(s)`}
                   </span>
                 ) : (
                   <span>{diffDays} día(s) restante(s)</span>
                 )}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {formatDate(renta.fecha_inicio)} → {formatDate(renta.fecha_devolucion)}
+                {mostrarHorarioRenta(renta.fecha_inicio, renta.horario_confirmado)} → {mostrarHorarioRenta(renta.fecha_devolucion, renta.horario_confirmado)}
               </p>
             </div>
             <div className="rounded-lg border bg-card p-3">
@@ -331,6 +332,7 @@ export function RentaDetailPanel({
             </TabsList>
 
             <TabsContent value="documentos" className="mt-4">
+              <CedulaFotos clienteId={renta.cliente_id} />
               <RentaDetailTabDocumentos rentaId={rentaId} numeroOficial={numeroOficial} />
             </TabsContent>
             <TabsContent value="pagos" className="mt-4">

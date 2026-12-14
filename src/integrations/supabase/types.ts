@@ -607,11 +607,13 @@ export type Database = {
           fecha_devolucion_real: string | null
           fecha_inicio: string
           folio: string
+          horario_confirmado: boolean
           id: string
           impuesto: number
           moneda: Database["public"]["Enums"]["moneda_tipo"]
           numero_oficial: string | null
           observaciones: string | null
+          servicios_documento: Json
           subtotal: number
           tarifa: number
           tarifa_subarriendo: number
@@ -634,11 +636,13 @@ export type Database = {
           fecha_devolucion_real?: string | null
           fecha_inicio: string
           folio?: string
+          horario_confirmado?: boolean
           id?: string
           impuesto?: number
           moneda?: Database["public"]["Enums"]["moneda_tipo"]
           numero_oficial?: string | null
           observaciones?: string | null
+          servicios_documento?: Json
           subtotal?: number
           tarifa?: number
           tarifa_subarriendo?: number
@@ -661,11 +665,13 @@ export type Database = {
           fecha_devolucion_real?: string | null
           fecha_inicio?: string
           folio?: string
+          horario_confirmado?: boolean
           id?: string
           impuesto?: number
           moneda?: Database["public"]["Enums"]["moneda_tipo"]
           numero_oficial?: string | null
           observaciones?: string | null
+          servicios_documento?: Json
           subtotal?: number
           tarifa?: number
           tarifa_subarriendo?: number
@@ -1083,6 +1089,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      buscar_renta_en_conflicto: {
+        Args: { vehiculo: string; inicio: string; devolucion: string; omitir?: string }
+        Returns: {
+          folio: string
+          fecha_inicio: string
+          fecha_devolucion: string
+          horario_confirmado: boolean
+        }[]
+      }
+      fecha_hora_renta: { Args: { fecha: string; confirmado: boolean }; Returns: string }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

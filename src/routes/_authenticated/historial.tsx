@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/format";
+import { mostrarHorarioRenta } from "@/lib/horario-renta";
 import { toast } from "sonner";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -66,6 +68,7 @@ type RentaOption = {
   folio: string;
   fecha_inicio: string;
   fecha_devolucion: string;
+  horario_confirmado: boolean;
   estado: string;
   clientes?: { nombre: string } | null;
   vehiculos?: { codigo: string; marca: string; modelo: string; placa: string } | null;
@@ -175,7 +178,7 @@ function Page() {
     queryFn: async () => {
       let q = supabase
         .from("rentas")
-        .select("id, folio, fecha_inicio, fecha_devolucion, estado, clientes(nombre), vehiculos(codigo, marca, modelo, placa)")
+        .select("id, folio, fecha_inicio, fecha_devolucion, horario_confirmado, estado, clientes(nombre), vehiculos(codigo, marca, modelo, placa)")
         .is("deleted_at", null)
         .order("fecha_inicio", { ascending: false })
         .limit(50);
@@ -197,8 +200,7 @@ function Page() {
       if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["historial"] });
-      queryClient.invalidateQueries({ queryKey: ["contratos"] });
+      void invalidarModulos(queryClient);
       toast.success("Documento eliminado");
       setConfirmDelete(null);
     },
@@ -214,8 +216,7 @@ function Page() {
       if (error) throw error;
     },
     onSuccess: (_, { rentaId }) => {
-      queryClient.invalidateQueries({ queryKey: ["historial"] });
-      queryClient.invalidateQueries({ queryKey: ["contratos"] });
+      void invalidarModulos(queryClient);
       toast.success(rentaId ? "Documento vinculado a la renta" : "Vínculo eliminado");
       setLinkModalDoc(null);
       setRentaSearch("");
@@ -625,7 +626,7 @@ function Page() {
                           {r.vehiculos ? `${r.vehiculos.marca} ${r.vehiculos.modelo}` : "—"}
                         </td>
                         <td className="px-4 py-2.5 text-muted-foreground hidden sm:table-cell text-xs">
-                          {formatDate(r.fecha_inicio)} → {formatDate(r.fecha_devolucion)}
+                          {mostrarHorarioRenta(r.fecha_inicio, r.horario_confirmado)} → {mostrarHorarioRenta(r.fecha_devolucion, r.horario_confirmado)}
                         </td>
                         <td className="px-4 py-2.5">
                           <Badge variant="outline" className={`text-[10px] ${estadoColor[r.estado] ?? ""}`}>

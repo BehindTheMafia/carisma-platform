@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import * as XLSX from "xlsx";
@@ -542,10 +543,7 @@ function Page() {
 
   // CRUD Mutations
   const invalidateQueries = () => {
-    queryClient.invalidateQueries({ queryKey: ["movements-table"] });
-    queryClient.invalidateQueries({ queryKey: ["reportes-summary-v2"] });
-    queryClient.invalidateQueries({ queryKey: ["pagos"] });
-    queryClient.invalidateQueries({ queryKey: ["egresos"] });
+    void invalidarModulos(queryClient);
   };
 
   const handleOpenCreate = (type: "ingreso" | "egreso") => {

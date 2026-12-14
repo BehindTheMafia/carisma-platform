@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -65,7 +66,7 @@ export function RentaFlowAssistant({
   });
 
   const { data: pagos = [] } = useQuery({
-    queryKey: ["pagos-renta", rentaId],
+    queryKey: ["pagos-renta-flujo", rentaId],
     queryFn: async () => {
       const { data } = await supabase
         .from("pagos")
@@ -76,7 +77,7 @@ export function RentaFlowAssistant({
     },
   });
 
-  const docsByType = new Map(docs.map((d) => [d.tipo, d]));
+  const docsByType = new Map([...docs].reverse().filter((d) => d.estado === "emitido").map((d) => [d.tipo, d]));
   const ctx: FlowCtx = { docsByType, rentaEstado, hasPayments: pagos.length > 0 };
 
   const estadoM = useMutation({
@@ -95,9 +96,7 @@ export function RentaFlowAssistant({
       };
       toast.success(msgs[variables.nuevoEstado] ?? "Estado actualizado");
       logRentaEvent(rentaId, "estado_actualizado", `Operativo: ${variables.nuevoEstado}`);
-      queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
