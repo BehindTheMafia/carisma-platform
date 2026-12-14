@@ -1,3 +1,4 @@
+import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -61,7 +62,6 @@ export function RentaDetailTabPayments({
     },
   });
 
-  const resumen = calcularResumenFinanciero(payments, total, deposito);
   const { data: tipoCambio = 36.5 } = useQuery({
     queryKey: ["tipo-cambio-pagos"],
     queryFn: async () => {
@@ -70,6 +70,7 @@ export function RentaDetailTabPayments({
       return Number(data?.tipo_cambio ?? 36.5);
     },
   });
+  const resumen = calcularResumenFinanciero(payments, total, deposito, moneda, tipoCambio);
   const desglose = desglosarCobros(payments, [{ id: rentaId, total, deposito, moneda,
     dias, tarifa_subarriendo: tarifaSubarriendo, vehiculos: vehiculo }], tipoCambio);
   const desgloseMap = new Map(desglose.map(p => [p.id, p]));
@@ -104,10 +105,7 @@ export function RentaDetailTabPayments({
       setReferencia("");
       setFecha(new Date().toISOString().slice(0, 10));
       logRentaEvent(rentaId, "pago_registrado", `Monto: ${monto}, Método: ${metodo}`);
-      queryClient.invalidateQueries({ queryKey: ["pagos-renta", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
+      void invalidarModulos(queryClient);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -121,10 +119,7 @@ export function RentaDetailTabPayments({
       if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pagos-renta", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["renta-detail", rentaId] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["rentas-list"] });
+      void invalidarModulos(queryClient);
       toast.success("Pago eliminado");
     },
     onError: (e: Error) => toast.error(e.message),
