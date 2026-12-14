@@ -1,3 +1,4 @@
+import { convertCurrency, type Moneda } from "./format.ts";
 
 export type EstadoPago = "pendiente" | "parcial" | "pagado"
 
@@ -19,15 +20,17 @@ export function calcularEstadoPago(
 }
 
 export function calcularResumenFinanciero(
-  pagos: { monto: number; deleted_at: string | null; estado?: string }[],
+  pagos: { monto: number; deleted_at: string | null; estado?: string; moneda?: Moneda }[],
   total: number,
   deposito: number,
+  moneda: Moneda = "NIO",
+  tipoCambio = 36.6243,
 ): ResumenFinanciero {
   const totalPagado = pagos
     .filter((p) => !p.deleted_at && (!p.estado || p.estado === "pagado"))
-    .reduce((sum, p) => sum + Number(p.monto), 0)
+    .reduce((sum, p) => sum + convertCurrency(Number(p.monto), p.moneda ?? moneda, moneda, tipoCambio), 0)
   const totalRequerido = Number(total) + Number(deposito)
-  const saldoPendiente = Math.max(0, totalRequerido - totalPagado)
+  const saldoPendiente = Math.max(0, Math.round((totalRequerido - totalPagado) * 100) / 100)
   const estado = calcularEstadoPago(totalPagado, totalRequerido)
   const progressPct = totalRequerido > 0 ? Math.min(100, (totalPagado / totalRequerido) * 100) : 0
   return { totalRequerido, totalPagado, saldoPendiente, estado, progressPct }
@@ -37,7 +40,7 @@ export function validarMontoPago(
   monto: number,
   saldoPendiente: number,
 ): string | null {
-  if (monto <= 0) return "El monto debe ser mayor a cero."
+  if (!Number.isFinite(monto) || monto <= 0) return "El monto debe ser mayor a cero."
   if (monto > saldoPendiente) {
     return `No es posible registrar un pago mayor al saldo pendiente.`
   }
