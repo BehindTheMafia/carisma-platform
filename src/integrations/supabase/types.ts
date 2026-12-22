@@ -1119,6 +1119,10 @@ export type Database = {
         Args: { p_renta_id: string }
         Returns: undefined
       }
+      gestionar_numero_documento: {
+        Args: { p_numero: string; p_liberar?: boolean }
+        Returns: string
+      }
     }
     Enums: {
       app_role: "owner" | "administrador"
