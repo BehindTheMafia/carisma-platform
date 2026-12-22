@@ -109,6 +109,7 @@ function Page() {
   const [page, setPage] = useState(0);
   const pageSize = 15;
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [numeroALiberar, setNumeroALiberar] = useState<string | null>(null);
   const [reprinting, setReprinting] = useState<string | null>(null);
   const [printPreviewUrl, setPrintPreviewUrl] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -158,7 +159,7 @@ function Page() {
 
       if (search) {
         const pattern = JSON.stringify(`%${search}%`);
-        q = q.or(`numero.ilike.${pattern},form_data->>facturaNum.ilike.${pattern}`);
+        q = q.or(`numero.ilike.${pattern},form_data->>docNum.ilike.${pattern},form_data->>facturaNum.ilike.${pattern}`);
       }
       if (filterTipo !== "todos") q = q.eq("tipo", filterTipo);
 
@@ -169,6 +170,39 @@ function Page() {
       const { data, count, error } = await q;
       if (error) throw error;
       return { data: (data ?? []) as ContratoRow[], count: count ?? 0 };
+    },
+  });
+
+  const numeroBuscado = search.trim();
+  const { data: estadoNumero, isFetching: consultandoNumero, isError: errorNumero } = useQuery({
+    queryKey: ["historial", "numeracion", numeroBuscado],
+    enabled: !!numeroBuscado && filterTipo !== "nota_debito" && data?.count === 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("gestionar_numero_documento", { p_numero: numeroBuscado });
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const liberarNumeroM = useMutation({
+    mutationFn: async (numero: string) => {
+      const { data, error } = await supabase.rpc("gestionar_numero_documento", {
+        p_numero: numero, p_liberar: true,
+      });
+      if (error) throw error;
+      if (data !== "liberado" && data !== "disponible") {
+        throw new Error("El número tiene registros asociados y no puede liberarse.");
+      }
+      return numero;
+    },
+    onSuccess: (numero) => {
+      toast.success(`El número ${numero} está disponible`);
+      setNumeroALiberar(null);
+      void invalidarModulos(queryClient);
+    },
+    onError: (error: Error) => {
+      toast.error(error.message);
+      void invalidarModulos(queryClient);
     },
   });
 
@@ -394,6 +428,26 @@ function Page() {
                 <tr>
                   <td colSpan={6} className="px-4 py-12 text-center text-muted-foreground">
                     No se encontraron documentos
+                    {numeroBuscado && filterTipo !== "nota_debito" && (
+                      <div className="mt-3 flex flex-col items-center gap-2">
+                        {consultandoNumero ? (
+                          <span>Consultando disponibilidad del número…</span>
+                        ) : errorNumero ? (
+                          <span>No se pudo consultar la numeración.</span>
+                        ) : estadoNumero === "recuperable" ? (
+                          <>
+                            <span>El número está reservado por registros eliminados sin documentos ni movimientos asociados.</span>
+                            <Button size="sm" variant="outline" onClick={() => setNumeroALiberar(numeroBuscado)}>
+                              Liberar número {numeroBuscado}
+                            </Button>
+                          </>
+                        ) : estadoNumero === "disponible" ? (
+                          <span className="text-emerald-600">El número {numeroBuscado} está disponible.</span>
+                        ) : estadoNumero === "ocupado" || estadoNumero === "vinculado" ? (
+                          <span>El número está asociado a una renta, documento o movimiento registrado.</span>
+                        ) : null}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -555,6 +609,26 @@ function Page() {
           <Button variant="outline" size="sm" disabled={page + 1 >= totalPages} onClick={() => setPage((p) => p + 1)}>Siguiente</Button>
         </div>
       ) : null}
+
+      <AlertDialog open={!!numeroALiberar} onOpenChange={(open) => { if (!open && !liberarNumeroM.isPending) setNumeroALiberar(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Liberar número {numeroALiberar}</AlertDialogTitle>
+            <AlertDialogDescription>
+              Confirma que este número fue reservado por error y no corresponde a un documento entregado al cliente. El sistema comprobará nuevamente que no tenga registros asociados antes de permitir reutilizarlo.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={liberarNumeroM.isPending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction disabled={liberarNumeroM.isPending} onClick={(event) => {
+              event.preventDefault();
+              if (numeroALiberar) liberarNumeroM.mutate(numeroALiberar);
+            }}>
+              {liberarNumeroM.isPending ? "Liberando…" : "Liberar número"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ── Modal: Vincular a Renta ──────────────────────────────────────────── */}
       <Dialog
