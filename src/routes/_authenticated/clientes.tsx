@@ -3,7 +3,7 @@ import { invalidarModulos } from "@/lib/sincronizacion-modulos";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect, useId } from "react";
 import {
   Users,
   Plus,
@@ -117,12 +117,15 @@ import { formatDate, formatCurrency, convertCurrency } from "@/lib/format";
 import { mostrarHorarioRenta, desglosarHorarioRenta, hoyEnManagua, vencimientoRenta } from "@/lib/horario-renta";
 import { ESTADO_FINANCIERO_COLORS, ESTADO_FINANCIERO_LABELS } from "@/lib/constants";
 import { CedulaFotos, CedulaFotosPendientes, limpiarFotosCedula, subirFotosCedula } from "@/components/clientes/CedulaFotos";
+import { fechaNacimientoValida, mostrarFechaNacimiento, mostrarFechaCumpleanos, proximoCumpleanos } from "@/lib/cumpleanos";
+import { useHoyManagua } from "@/hooks/use-hoy-managua";
 
 type Cliente = {
   id: string;
   nombre: string;
   documento: string;
   tipo_documento: string | null;
+  fecha_nacimiento: string | null;
   telefono: string | null;
   whatsapp: string | null;
   correo: string | null;
@@ -974,6 +977,8 @@ function CustomerProfileDrawer({
                   <CardContent className="px-4 pb-4 space-y-3">
                     {[
                       { label: "Documento", value: `${customer.tipo_documento ? customer.tipo_documento.toUpperCase() + " " : ""}${customer.documento}` },
+                      { label: "Fecha de nacimiento", value: mostrarFechaNacimiento(customer.fecha_nacimiento) },
+                      ...(customer.fecha_nacimiento ? [{ label: "Próximo cumpleaños", value: mostrarFechaCumpleanos(proximoCumpleanos(customer.fecha_nacimiento)) }] : []),
                       { label: "Teléfono", value: customer.telefono || "—" },
                       { label: "WhatsApp", value: customer.whatsapp || "—" },
                       { label: "Correo", value: customer.correo || "—" },
@@ -1239,6 +1244,7 @@ function PaymentSummary({ pagos }: { pagos: Array<{ estado: string; monto: numbe
 
 const CLIENTE_EDITABLE_FIELDS = [
   "nombre", "tipo_documento", "documento", "telefono", "whatsapp", "correo",
+  "fecha_nacimiento",
   "direccion", "ciudad", "pais", "licencia", "licencia_vencimiento",
   "contacto_emergencia_nombre", "contacto_emergencia_telefono", "observaciones",
 ] as const;
@@ -1267,6 +1273,10 @@ function ClienteForm({
 
   const form = useForm<FieldValues>({ defaultValues: defaults });
   const [fotosPendientes, setFotosPendientes] = useState<File[]>([]);
+  const nacimientoId = useId();
+  const hoy = useHoyManagua();
+
+  useEffect(() => { form.reset(defaults); }, [defaults, form.reset]);
 
   function submit(v: FieldValues) {
     for (const f of ["nombre", "documento"]) {
@@ -1274,6 +1284,10 @@ function ClienteForm({
         toast.error(f === "nombre" ? "El nombre es requerido" : "El documento es requerido");
         return;
       }
+    }
+    if (!fechaNacimientoValida(v.fecha_nacimiento, hoy)) {
+      toast.error("La fecha de nacimiento debe ser válida y no puede estar en el futuro");
+      return;
     }
     const out: Record<string, unknown> = {};
     for (const field of CLIENTE_EDITABLE_FIELDS) {
@@ -1305,6 +1319,11 @@ function ClienteForm({
         <div>
           <Label className="mb-1.5 block text-xs font-medium text-foreground">Documento <span className="text-destructive">*</span></Label>
           <Input value={(form.watch("documento") as string) ?? ""} onChange={(e) => form.setValue("documento", e.target.value, { shouldDirty: true })} placeholder="Número de documento" className="h-9 border-border/70 rounded-lg text-xs" />
+        </div>
+        <div className="md:col-span-2">
+          <Label htmlFor={nacimientoId} className="mb-1.5 block text-xs font-medium text-foreground">Fecha de nacimiento (opcional)</Label>
+          <Input id={nacimientoId} type="date" max={hoy} value={(form.watch("fecha_nacimiento") as string) ?? ""} onChange={(e) => form.setValue("fecha_nacimiento", e.target.value, { shouldDirty: true })} aria-describedby={`${nacimientoId}-ayuda`} className="h-9 border-border/70 rounded-lg text-xs" />
+          <p id={`${nacimientoId}-ayuda`} className="mt-1.5 text-xs text-muted-foreground">Genera un aviso interno 7 días antes de su cumpleaños y lo incluye en los cumpleañeros del mes.</p>
         </div>
         {initial?.id ? (
           <div className="md:col-span-2">
@@ -1410,8 +1429,9 @@ function CustomersPage() {
       const { error } = await supabase.from("clientes").update(data as never).eq("id", id);
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_result, { id, data }) => {
       toast.success("Cliente actualizado exitosamente");
+      setSelectedCustomer((prev) => prev?.id === id ? { ...prev, ...data } as Cliente : prev);
       void invalidarModulos(queryClient);
       setEditingInDrawer(false);
       setEditingCustomer(null);

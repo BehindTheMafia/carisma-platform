@@ -12,6 +12,7 @@ export const ALL_ACCESORIOS: AccesorioItem[] = [
   { key: "bocina", label: "Bocina de retroceso" },
   { key: "antivuelco", label: "Antivuelco" },
   { key: "baca", label: "Baca" },
+  { key: "barras_maletero", label: "Barras para Maletero" },
   { key: "alogenos", label: "Par de alógenos" },
   { key: "traba", label: "Traba tuercas" },
   { key: "herramientas", label: "Herramientas básicas" },

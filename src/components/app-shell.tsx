@@ -22,6 +22,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
+import { NotificacionesCumpleanos } from "@/components/clientes/NotificacionesCumpleanos";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -188,10 +189,7 @@ export function AppShell({
               </Button>
             </SheetTrigger>
             <div className="flex flex-1 items-center justify-end gap-2">
-              <Button variant="ghost" size="icon" className="relative">
-                <Bell className="size-5" />
-                <span className="absolute right-2 top-2 size-1.5 rounded-full bg-gold" />
-              </Button>
+              <NotificacionesCumpleanos />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button className="flex items-center gap-2 rounded-md p-1 hover:bg-accent">

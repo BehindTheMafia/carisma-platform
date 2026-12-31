@@ -5,6 +5,8 @@ import { Loader2, Plus, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PaymentReferenceField } from "@/components/payment-reference-field";
+import { referenciaPagoParaGuardar } from "@/lib/referencia-pago";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatCurrency, formatDateTime, convertCurrency, type Moneda } from "@/lib/format";
 import { calcularTotalConceptos, saldoFacturaConceptos, type ConceptoFactura } from "@/lib/factura-conceptos";
@@ -51,7 +53,7 @@ export function FacturaConceptosPayments({ id, numero, formData }: {
       }
       const { error } = await supabase.from("pagos").insert({
         contrato_id: id, renta_id: null, monto: valor, moneda, metodo: metodo as "efectivo" | "transferencia" | "tarjeta",
-        estado: "pagado", fecha: `${fecha}T12:00:00Z`, referencia: referencia.trim() || null,
+        estado: "pagado", fecha: `${fecha}T12:00:00Z`, referencia: referenciaPagoParaGuardar(referencia),
       });
       if (error) throw error;
     },
@@ -95,7 +97,7 @@ export function FacturaConceptosPayments({ id, numero, formData }: {
         <label className="text-xs">Fecha del pago<Input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} /></label>
         <div className="text-xs">Moneda<Select value={moneda} onValueChange={(v) => setMoneda(v as Moneda)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="USD">Dólares (USD)</SelectItem><SelectItem value="NIO">Córdobas (C$)</SelectItem></SelectContent></Select></div>
         <div className="text-xs">Método<Select value={metodo} onValueChange={setMetodo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="efectivo">Efectivo</SelectItem><SelectItem value="transferencia">Transferencia</SelectItem><SelectItem value="tarjeta">Tarjeta</SelectItem></SelectContent></Select></div>
-        <label className="text-xs col-span-2">Referencia / número de transacción<Input value={referencia} onChange={(e) => setReferencia(e.target.value)} /></label>
+        <div className="col-span-2"><PaymentReferenceField value={referencia} onChange={setReferencia} /></div>
       </div>
       <div className="flex gap-2"><Button disabled={agregar.isPending || !monto || !fecha} onClick={() => agregar.mutate()}>{agregar.isPending && <Loader2 className="size-4 animate-spin mr-1" />}Guardar abono</Button><Button variant="outline" onClick={() => setShowForm(false)}>Cancelar</Button></div>
     </div> : <Button size="sm" onClick={() => setShowForm(true)}><Plus className="size-4 mr-1" />Registrar pago</Button>)}

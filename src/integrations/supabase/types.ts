@@ -26,6 +26,7 @@ export type Database = {
           direccion: string | null
           documento: string
           documentos: Json
+          fecha_nacimiento: string | null
           id: string
           licencia: string | null
           licencia_vencimiento: string | null
@@ -48,6 +49,7 @@ export type Database = {
           direccion?: string | null
           documento: string
           documentos?: Json
+          fecha_nacimiento?: string | null
           id?: string
           licencia?: string | null
           licencia_vencimiento?: string | null
@@ -70,6 +72,7 @@ export type Database = {
           direccion?: string | null
           documento?: string
           documentos?: Json
+          fecha_nacimiento?: string | null
           id?: string
           licencia?: string | null
           licencia_vencimiento?: string | null
@@ -897,8 +900,9 @@ export type Database = {
           renta_id: string | null
           cliente_id: string | null
           vehiculo_id: string | null
-          tipo: string
+          tipo: Database["public"]["Enums"]["recordatorio_tipo"]
           fecha_programada: string
+          fecha_evento: string | null
           mensaje: string
           leido: boolean
           enviado: boolean
@@ -909,8 +913,9 @@ export type Database = {
           renta_id?: string | null
           cliente_id?: string | null
           vehiculo_id?: string | null
-          tipo?: string
+          tipo?: Database["public"]["Enums"]["recordatorio_tipo"]
           fecha_programada: string
+          fecha_evento?: string | null
           mensaje: string
           leido?: boolean
           enviado?: boolean
@@ -921,8 +926,9 @@ export type Database = {
           renta_id?: string | null
           cliente_id?: string | null
           vehiculo_id?: string | null
-          tipo?: string
+          tipo?: Database["public"]["Enums"]["recordatorio_tipo"]
           fecha_programada?: string
+          fecha_evento?: string | null
           mensaje?: string
           leido?: boolean
           enviado?: boolean
@@ -1123,6 +1129,25 @@ export type Database = {
         Args: { p_numero: string; p_liberar?: boolean }
         Returns: string
       }
+      sync_recordatorios: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      sync_recordatorios_cumpleanos: {
+        Args: { p_hoy?: string }
+        Returns: number
+      }
+      clientes_cumpleanos_mes: {
+        Args: { p_mes: string }
+        Returns: {
+          id: string
+          nombre: string
+          fecha_nacimiento: string
+          fecha_cumpleanos: string
+          telefono: string | null
+          whatsapp: string | null
+        }[]
+      }
     }
     Enums: {
       app_role: "owner" | "administrador"
@@ -1134,7 +1159,7 @@ export type Database = {
       multa_estado: "pendiente" | "pagada" | "disputada"
       pago_estado: "pendiente" | "parcial" | "pagado"
       pago_metodo: "efectivo" | "transferencia" | "tarjeta"
-      recordatorio_tipo: "devolucion" | "personalizado" | "vencimiento_seguro"
+      recordatorio_tipo: "devolucion" | "personalizado" | "vencimiento_seguro" | "cumpleanos"
       renta_estado: "cotizacion" | "reservada" | "activa" | "finalizada" | "cancelada"
       transmision_tipo: "manual" | "automatica"
       vehiculo_estado:
@@ -1278,7 +1303,7 @@ export const Constants = {
       multa_estado: ["pendiente", "pagada", "disputada"],
       pago_estado: ["pendiente", "parcial", "pagado"],
       pago_metodo: ["efectivo", "transferencia", "tarjeta"],
-      recordatorio_tipo: ["devolucion", "personalizado", "vencimiento_seguro"],
+      recordatorio_tipo: ["devolucion", "personalizado", "vencimiento_seguro", "cumpleanos"],
       renta_estado: ["reservada", "activa", "finalizada", "cancelada"],
       transmision_tipo: ["manual", "automatica"],
       vehiculo_estado: [

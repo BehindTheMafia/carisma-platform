@@ -597,8 +597,8 @@ async function drawVehicleSection(doc, W, ML, y, data, compact = false) {
     y += 2;
 
     y = await drawSectionHeader(doc, ICON_CALENDAR, 'DETALLES DE LA RESERVA', y, W, ML);
-    y = rowFn(doc, ML, y, 'Recogida:', `${data.lugRec || 'Managua'}  |  ${fmtDateStr(data.frec)}  |  ${data.hrec || '08:00'}`, W);
-    y = rowFn(doc, ML, y, 'Devolución:', `${data.lugDev || 'Managua'}  |  ${fmtDateStr(data.fdev)}  |  ${data.hdev || '10:00'}`, W);
+    y = rowFn(doc, ML, y, 'Recogida:', `${data.lugRec || 'Masaya'}  |  ${fmtDateStr(data.frec)}  |  ${data.hrec || '08:00'}`, W);
+    y = rowFn(doc, ML, y, 'Devolución:', `${data.lugDev || 'Masaya'}  |  ${fmtDateStr(data.fdev)}  |  ${data.hdev || '10:00'}`, W);
     y += 3;
 
     return y;
@@ -641,9 +641,10 @@ async function drawMoneySection(doc, W, ML, y, data) {
 
     const hasRenta = (parseFloat(data.dias) > 0 || parseFloat(data.precio) > 0);
     const hasDep = (parseFloat(data.deposito) > 0) || !!data.depositoLabel;
-    const hasChof = (parseFloat(data.choferDias) > 0 || parseFloat(data.choferPrecio) > 0) || !!data.choferLabel;
-    const hasViat = (parseFloat(data.viaticosDias) > 0 || parseFloat(data.viaticosPrecio) > 0) || !!data.viaticosLabel;
-    const hasHosp = (parseFloat(data.hospedajeDias) > 0 || parseFloat(data.hospedajePrecio) > 0) || !!data.hospedajeLabel;
+    // Los días heredados por sí solos no indican que se haya elegido un servicio.
+    const hasChof = !!data.hasOtrosServicios && (choferTotal > 0 || !!data.choferLabel?.trim());
+    const hasViat = !!data.hasOtrosServicios && (viaticosTotal > 0 || !!data.viaticosLabel?.trim());
+    const hasHosp = !!data.hasOtrosServicios && (hospedajeTotal > 0 || !!data.hospedajeLabel?.trim());
     const hasViaje = !!data.hasOtrosServicios && (parseFloat(data.viajeDias) > 0 || parseFloat(data.viajePrecio) > 0);
 
     const bodyRows = porConceptos ? (data.conceptosFactura || []).map(item => [
@@ -905,6 +906,7 @@ async function genContrato(data) {
     y = twoColRowCompact(doc, ML, y, 'Modelo / Transmisión:', `${data.modelo || ''} / ${data.transmision || ''}`, W);
     y = twoColRowCompact(doc, ML, y, 'Placa:', data.placa, W);
     if (data.color) y = twoColRowCompact(doc, ML, y, 'Color:', data.color, W);
+    y = twoColRowCompact(doc, ML, y, 'Kilómetros:', '________________________________', W);
     y = twoColRowCompact(doc, ML, y, 'Entrega (Fecha/Hora):', `${fmtDateStr(data.frec)} a las ${data.hrec || ''}`, W);
     y = twoColRowCompact(doc, ML, y, 'Devolución (Fecha/Hora):', `${fmtDateStr(data.fdev)} a las ${data.hdev || ''}`, W);
 
@@ -952,22 +954,28 @@ async function genContrato(data) {
         { key: 'gata',         label: 'Gata hidráulica' },
         { key: 'repuesto',     label: 'Llanta de repuesto' },
         { key: 'triangulos',   label: 'Triángulos de seguridad' },
+        { key: 'barras_maletero', label: 'Barras para Maletero' },
     ];
     const acc = data.accesorios || {};
 
     const colWidth = (W - ML * 2) / 2;
     doc.setFontSize(8);
-    for (let i = 0; i < 7; i++) {
+    const filasAccesorios = Math.max(col1Items.length, col2Items.length);
+    for (let i = 0; i < filasAccesorios; i++) {
         const item1 = col1Items[i];
-        const checked1 = acc[item1.key] ? '[X]' : '[ ]';
-        doc.text(`${checked1}  ${item1.label}`, ML + 2, y + (i * 4));
+        if (item1) {
+            const checked1 = acc[item1.key] ? '[X]' : '[ ]';
+            doc.text(`${checked1}  ${item1.label}`, ML + 2, y + (i * 4));
+        }
 
         const item2 = col2Items[i];
-        const checked2 = acc[item2.key] ? '[X]' : '[ ]';
-        doc.text(`${checked2}  ${item2.label}`, ML + colWidth, y + (i * 4));
+        if (item2) {
+            const checked2 = acc[item2.key] ? '[X]' : '[ ]';
+            doc.text(`${checked2}  ${item2.label}`, ML + colWidth, y + (i * 4));
+        }
     }
 
-    y += 28;
+    y += filasAccesorios * 4;
 
     doc.setFont('times', 'bold'); doc.setTextColor(...COLORS.PRIMARY_BLUE);
     doc.text(`Nivel de combustible:`, ML, y);

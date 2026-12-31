@@ -165,7 +165,7 @@ function PagosPage() {
           { value: "tarjeta", label: "Tarjeta" },
         ],
       },
-      { name: "referencia", label: "Referencia / N° transacción", type: "text" },
+      { name: "referencia", label: "Referencia del pago", type: "payment-reference", span: 2 },
       { name: "observaciones", label: "Observaciones", type: "textarea", span: 2 },
     ],
     icon: <CreditCard className="size-6 text-gold" />,

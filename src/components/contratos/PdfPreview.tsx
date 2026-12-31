@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PdfCanvasPreview } from "@/components/pdf-canvas-preview";
 
 const labels: Record<string, string> = {
   proforma: "Generar Proforma PDF",
@@ -151,11 +152,7 @@ export function PdfPreview({
               </a>
             </div>
           </div>
-          <iframe
-            src={blobUrl}
-            className="w-full flex-1 bg-muted/50"
-            title="Vista previa del PDF"
-          />
+          <PdfCanvasPreview url={blobUrl} />
           {!saved && onSave && (
             <p className="px-4 py-2 text-xs text-muted-foreground border-t border-border">
               Para que aparezca en el historial, pulsá «Guardar en sistema».

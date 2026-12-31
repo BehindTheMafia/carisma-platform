@@ -256,9 +256,10 @@ export async function generateFacturaPreprinted(data, calibrationOffsets?: Calib
     };
     const hasRenta = (parseFloat(data.dias) > 0 || parseFloat(data.precio) > 0);
     const hasDep = (parseFloat(data.deposito) > 0) || !!data.depositoLabel;
-    const hasChof = (parseFloat(data.choferDias) > 0 || parseFloat(data.choferPrecio) > 0) || !!data.choferLabel;
-    const hasViat = (parseFloat(data.viaticosDias) > 0 || parseFloat(data.viaticosPrecio) > 0) || !!data.viaticosLabel;
-    const hasHosp = (parseFloat(data.hospedajeDias) > 0 || parseFloat(data.hospedajePrecio) > 0) || !!data.hospedajeLabel;
+    // Los días heredados por sí solos no indican que se haya elegido un servicio.
+    const hasChof = !!data.hasOtrosServicios && (choferTotal > 0 || !!data.choferLabel?.trim());
+    const hasViat = !!data.hasOtrosServicios && (viaticosTotal > 0 || !!data.viaticosLabel?.trim());
+    const hasHosp = !!data.hasOtrosServicios && (hospedajeTotal > 0 || !!data.hospedajeLabel?.trim());
     const hasViaje = !!data.hasOtrosServicios && (parseFloat(data.viajeDias) > 0 || parseFloat(data.viajePrecio) > 0);
 
     // Identical body rows to original — empty strings '' for empty values

@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PaymentReferenceField } from "@/components/payment-reference-field";
+import { referenciaPagoParaGuardar } from "@/lib/referencia-pago";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Loader2, Trash2 } from "lucide-react";
@@ -93,7 +95,7 @@ export function RentaDetailTabPayments({
         metodo,
         estado: "pagado",
         moneda,
-        referencia: referencia || null,
+        referencia: referenciaPagoParaGuardar(referencia),
         fecha: fechaPayload,
       });
       if (error) throw error;
@@ -288,13 +290,8 @@ export function RentaDetailTabPayments({
                 </SelectContent>
               </Select>
             </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Referencia</label>
-              <Input
-                value={referencia}
-                onChange={(e) => setReferencia(e.target.value)}
-                placeholder="N° transacción"
-              />
+            <div className="col-span-2">
+              <PaymentReferenceField value={referencia} onChange={setReferencia} />
             </div>
           </div>
           <div className="flex gap-2">

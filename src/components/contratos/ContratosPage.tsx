@@ -90,8 +90,8 @@ const initialFormData: FormData = {
   placa: "",
   detalles: "",
   color: "",
-  lugRec: "Managua",
-  lugDev: "Managua",
+  lugRec: "Masaya",
+  lugDev: "Masaya",
   frec: "",
   fdev: "",
   hrec: "08:00",
@@ -162,8 +162,8 @@ const emptyFormData: FormData = {
   placa: "",
   detalles: "",
   color: "",
-  lugRec: "",
-  lugDev: "",
+  lugRec: "Masaya",
+  lugDev: "Masaya",
   frec: "",
   fdev: "",
   hrec: "",
@@ -294,9 +294,6 @@ export function ContratosPage({ editId, rentaId }: { editId?: string; rentaId?: 
         setFormData((prev) => ({
           ...prev,
           dias: diffDays,
-          choferDias: prev.choferDias === 0 ? diffDays : prev.choferDias,
-          viaticosDias: prev.viaticosDias === 0 ? diffDays : prev.viaticosDias,
-          hospedajeDias: prev.hospedajeDias === 0 ? diffDays : prev.hospedajeDias,
         }));
       }
     }

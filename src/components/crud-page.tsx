@@ -52,6 +52,8 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { ImageUpload } from "@/components/image-upload";
+import { PaymentReferenceField } from "@/components/payment-reference-field";
+import { referenciaPagoParaGuardar } from "@/lib/referencia-pago";
 
 export type FieldType =
   | "text"
@@ -63,6 +65,7 @@ export type FieldType =
   | "checkbox"
   | "email"
   | "tel"
+  | "payment-reference"
   | "images";
 
 export interface OptionsQuery {
@@ -158,6 +161,10 @@ function FieldControl({
 }) {
   const optsQ = useOptions(field);
   const options = field.options ?? optsQ.data ?? [];
+
+  if (field.type === "payment-reference") {
+    return <PaymentReferenceField value={value as string | null | undefined} onChange={onChange} />;
+  }
 
   if (field.type === "images") {
     return (
@@ -286,6 +293,7 @@ function CrudForm<Row extends Record<string, unknown>>({
     const out: Record<string, unknown> = {};
     for (const f of config.fields) {
       let val = v[f.name];
+      if (f.type === "payment-reference") val = referenciaPagoParaGuardar(val);
       if (val === "" || val === undefined) val = null;
       if (f.required && (val === null || val === "")) {
         toast.error(`${f.label} es requerido`);

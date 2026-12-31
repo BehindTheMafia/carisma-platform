@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Bell,
@@ -21,14 +22,17 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { format, isToday, isTomorrow, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
+import { CumpleanosPanel } from "@/components/clientes/CumpleanosPanel";
+import { useHoyManagua } from "@/hooks/use-hoy-managua";
 
 type Recordatorio = {
   id: string;
   renta_id: string | null;
   cliente_id: string | null;
   vehiculo_id: string | null;
-  tipo: "devolucion" | "personalizado" | "vencimiento_seguro";
+  tipo: "devolucion" | "personalizado" | "vencimiento_seguro" | "cumpleanos";
   fecha_programada: string;
+  fecha_evento: string | null;
   mensaje: string;
   enviado: boolean;
   created_at: string;
@@ -75,6 +79,8 @@ export const Route = createFileRoute("/_authenticated/recordatorios")({
 });
 
 function Page() {
+  const queryClient = useQueryClient();
+  const hoy = useHoyManagua();
   const [reminders, setReminders] = useState<Recordatorio[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -86,7 +92,7 @@ function Page() {
       .select(
         `
         *,
-        clientes!left(nombre, whatsapp),
+        clientes!left(nombre, whatsapp, deleted_at),
         vehiculos!left(marca, modelo, placa)
       `,
       )
@@ -99,13 +105,17 @@ function Page() {
       return;
     }
 
-    const mapped: Recordatorio[] = ((data as any[]) ?? []).map((r: any) => ({
+    const mapped: Recordatorio[] = ((data as any[]) ?? []).filter((r: any) =>
+      r.tipo !== "cumpleanos" || (r.clientes && !r.clientes.deleted_at &&
+        (r.enviado || (r.fecha_evento >= hoy && r.fecha_programada <= hoy))),
+    ).map((r: any) => ({
       id: r.id,
       renta_id: r.renta_id,
       cliente_id: r.cliente_id,
       vehiculo_id: r.vehiculo_id,
       tipo: r.tipo,
       fecha_programada: r.fecha_programada,
+      fecha_evento: r.fecha_evento ?? null,
       mensaje: r.mensaje,
       enviado: r.enviado,
       created_at: r.created_at,
@@ -139,6 +149,7 @@ function Page() {
         vehiculo_id: s.vehiculo_id,
         tipo: "vencimiento_seguro" as const,
         fecha_programada: today.toISOString().slice(0, 10),
+        fecha_evento: null,
         mensaje: [
           "⚠️ Vencimiento de seguro",
           "",
@@ -162,7 +173,7 @@ function Page() {
     } else {
       setReminders(mapped);
     }
-  }, []);
+  }, [hoy]);
 
   const sync = useCallback(async (silent = false) => {
     if (!silent) setSyncing(true);
@@ -177,8 +188,12 @@ function Page() {
         else toast.message("Sin novedades");
       }
     }
-    if (!silent) setSyncing(false);
-  }, []);
+    if (!silent) {
+      setSyncing(false);
+      void queryClient.invalidateQueries({ queryKey: ["recordatorios"] });
+      void queryClient.invalidateQueries({ queryKey: ["customers", "cumpleanos"] });
+    }
+  }, [queryClient]);
 
   useEffect(() => {
     (async () => {
@@ -186,7 +201,7 @@ function Page() {
       await fetchReminders();
       setLoading(false);
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hoy, sync, fetchReminders]);
 
   const handleMarkSent = async (id: string) => {
     if (id.startsWith("seguro-")) {
@@ -205,7 +220,8 @@ function Page() {
     }
 
     setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, enviado: true } : r)));
-    toast.success("Marcado como enviado");
+    void queryClient.invalidateQueries({ queryKey: ["recordatorios"] });
+    toast.success(reminders.find((r) => r.id === id)?.tipo === "cumpleanos" ? "Cumpleaños marcado como revisado" : "Marcado como enviado");
   };
 
   const handleMarkPending = async (id: string) => {
@@ -225,6 +241,7 @@ function Page() {
     }
 
     setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, enviado: false } : r)));
+    void queryClient.invalidateQueries({ queryKey: ["recordatorios"] });
   };
 
   const handleCopy = (mensaje: string) => {
@@ -256,7 +273,7 @@ function Page() {
             Recordatorios
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Recordatorios agendados para devoluciones y eventos importantes.
+            Devoluciones, seguros y avisos internos de cumpleaños con 7 días de anticipación.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -283,6 +300,8 @@ function Page() {
           </Button>
         </div>
       </div>
+
+      <CumpleanosPanel />
 
       {loading ? (
         <div className="flex h-48 items-center justify-center">
@@ -345,6 +364,8 @@ function Page() {
                                 ? "Devolución"
                                 : r.tipo === "vencimiento_seguro"
                                   ? "Seguro"
+                                  : r.tipo === "cumpleanos"
+                                    ? "Cumpleaños · Aviso interno"
                                   : r.tipo}
                             </Badge>
                           </div>
@@ -364,7 +385,7 @@ function Page() {
                           >
                             <ClipboardCopy className="size-4" />
                           </Button>
-                          {r.cliente_whatsapp ? (
+                          {r.cliente_whatsapp && r.tipo !== "cumpleanos" ? (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -380,7 +401,7 @@ function Page() {
                             size="icon"
                             className="size-8 text-muted-foreground"
                             onClick={() => handleMarkSent(r.id)}
-                            title="Marcar como enviado"
+                            title={r.tipo === "cumpleanos" ? "Marcar como revisado" : "Marcar como enviado"}
                           >
                             <CheckCheck className="size-4" />
                           </Button>
